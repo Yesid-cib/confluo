@@ -1,0 +1,223 @@
+<p align="center"><img src="web/public/favicon.svg" width="72" alt="" /></p>
+<h1 align="center">Confluo</h1>
+<p align="center"><b>Todo tu almacenamiento gratuito, en una sola unidad.</b><br/>
+Une cuentas de Google Drive, buckets S3, servidores WebDAV y discos locales en un gestor de archivos autoalojado. Confluo decide en qué cuenta guardar cada archivo.</p>
+
+---
+
+Confluo es una reimplementación **desde cero** de la idea de [9Drive](https://github.com/zenhosta/9drive) (Apache-2.0): agregar varias cuentas de almacenamiento y usarlas como una sola. No reutiliza código del proyecto original; se diseñó a partir de su comportamiento público (README, API y pantallas) con otra arquitectura y bastantes funciones nuevas.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/02-drive-menu.png" alt="Mi unidad con menú contextual" /><br/><sub><b>Mi unidad</b>: menú contextual, selección múltiple, arrastrar y soltar.</sub></td>
+<td width="50%"><img src="docs/screenshots/07-storage.png" alt="Almacenamiento" /><br/><sub><b>Almacenamiento</b>: cuota combinada, cuentas y política de subida.</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/04-share.png" alt="Compartir" /><br/><sub><b>Compartir</b>: enlaces con contraseña, caducidad y límite de descargas; invitaciones.</sub></td>
+<td><img src="docs/screenshots/13-public.png" alt="Enlace público" /><br/><sub><b>Enlace público</b> con visor integrado (y modo <code>embed</code>).</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/12-dark-en.png" alt="Modo oscuro en inglés" /><br/><sub>Modo oscuro e interfaz en <b>español / inglés</b>.</sub></td>
+<td><img src="docs/screenshots/03-grid.png" alt="Cuadrícula" /><br/><sub>Vista de cuadrícula con miniaturas.</sub></td>
+</tr>
+</table>
+
+## Qué hace
+
+**Almacenamiento**
+- Proveedores: **Google Drive** (OAuth), **S3** compatible (AWS, R2, B2, MinIO, Wasabi…), **WebDAV** (Nextcloud, ownCloud, NAS…) y **disco local**.
+- Cuota combinada, uso por cuenta y desglose por tipo de archivo.
+- Enrutamiento de subidas: *más espacio libre*, *equilibrado* (mismo % de uso), *rotación*, *prioridad* y *llenar en orden*.
+- **Reglas por tipo** (p. ej. vídeos → S3, fotos → Drive) y **reserva de seguridad** (% que nunca se llena).
+- **Mover un archivo entre cuentas** en streaming, y **vaciar una cuenta** completa hacia las demás antes de desconectarla.
+- **Importar** archivos que se añadieron directamente en el proveedor (carpeta `Confluo` / prefijo `confluo`).
+- Cuentas en **solo lectura** (siguen sirviendo archivos pero no reciben subidas nuevas).
+
+**Archivos**
+- Subidas en streaming (nada se escribe en el disco del servidor salvo en volúmenes locales), 3 en paralelo, con progreso, velocidad, cancelación y reintento. Subida de **carpetas completas** conservando la estructura.
+- Carpetas virtuales anidadas con color y emoji, mover arrastrando, destacados, recientes, papelera con restauración en cascada.
+- **Orden alfabético** por defecto (A→Z / Z→A, recordado entre visitas) con separadores por letra, la Ñ aparte, tildes bien ordenadas e **índice A–Z** para saltar a una letra.
+- En el extremo derecho de cada archivo, una **etiqueta con la cuenta donde se guardó y la hora** ("Hoy 14:47"); cada cuenta tiene su color y al pasar el ratón se ve la fecha completa.
+- Búsqueda por nombre, descripción y **etiquetas**, con filtros de tipo, cuenta, tamaño y fecha.
+- Vista previa de imágenes, vídeo (con *Range*), audio, PDF, texto y código; navegación con flechas.
+- Descarga de varias selecciones o carpetas como **ZIP** generado al vuelo.
+- **Detección de duplicados** por SHA-256 calculado durante la subida.
+
+**Compartir**
+- Enlaces públicos de archivos **y carpetas** con **contraseña**, **fecha de caducidad**, **límite de descargas**, modo *solo ver*, contador de visitas y código `iframe`.
+- Invitaciones a otros usuarios como **lector** o **editor** (los editores pueden subir y renombrar dentro de la carpeta; los archivos ocupan el espacio del propietario).
+
+**Para desarrolladores**
+- API REST `/api/v1` con claves (`cfl_…`) con **permisos** (`files:read`, `files:write`, `storage:read`), caducidad opcional, último uso y revocación. Ejemplos en cURL, JavaScript y Python dentro de la app.
+
+**Cuentas y administración**
+- Registro con email/contraseña o **Google**; la primera cuenta es administradora.
+- Gestión de **sesiones activas**, cambio de contraseña (cierra las demás sesiones), gestión de **usuarios y roles**, credenciales de Google desde la interfaz y **copia de seguridad** de la base de datos.
+- Registro de actividad legible con filtros.
+
+## Diferencias con 9Drive
+
+| | 9Drive | Confluo |
+|---|---|---|
+| Arquitectura | Backend + frontend separados, MySQL, Prisma | **Un solo proceso** Node 22, **SQLite integrado** (`node:sqlite`), sin base de datos externa |
+| Proveedores | Google Drive, S3 | Google Drive, S3, **WebDAV**, **disco local** |
+| Enrutamiento | 3 modos | 5 modos + **reglas por tipo** + **reserva %** |
+| Mover entre cuentas / vaciar cuenta | — | ✓ |
+| Destacados | (deshabilitado) | ✓ |
+| Etiquetas, descripción, duplicados | — | ✓ |
+| Enlaces con contraseña / caducidad / límite | — | ✓ |
+| Compartir carpetas por enlace público | — | ✓ (navegable + ZIP) |
+| Subir carpetas completas | — | ✓ |
+| Autenticación | JWT + refresh en el cliente | Cookie de sesión `httpOnly` + cabecera anti-CSRF |
+| Idiomas | inglés | **español e inglés** |
+| Dependencias del servidor | 14 | 5 (`express`, `busboy`, `archiver`, SDK S3) |
+
+## Puesta en marcha
+
+### Docker
+
+```bash
+cp .env.example .env          # opcional: ajusta PUBLIC_URL y los secretos
+docker compose up -d --build
+```
+
+Abre http://localhost:8080 y crea la primera cuenta (será administradora). Los datos viven en el volumen `confluo-data`.
+
+### Node.js (22.5 o superior)
+
+```bash
+npm install
+npm run build
+npm start                     # http://localhost:8080
+```
+
+Desarrollo con recarga en caliente (API en :8080, Vite en :5173 con proxy a la API):
+
+```bash
+npm run dev
+```
+
+### Fedora: paquete instalable (.rpm)
+
+Confluo se distribuye como programa para Fedora, con su propio Node.js incluido (no hace falta instalar nada más):
+
+```bash
+sudo dnf install ./confluo-1.1.0-1.x86_64.rpm
+confluo                                   # o búscalo como "Confluo" en el menú de aplicaciones
+```
+
+- **Modo escritorio** (por usuario): `confluo` arranca Confluo en segundo plano y lo abre en el navegador en http://localhost:8484. Solo es accesible desde tu equipo. Datos en `~/.local/share/confluo`, ajustes en `~/.config/confluo/confluo.env`. Otras órdenes: `confluo stop | restart | status | logs | serve | set-role`.
+- **Modo servidor** (para toda la red): `sudo systemctl enable --now confluo` → http://IP-del-equipo:8080. Corre como el usuario de sistema `confluo`, con systemd endurecido (solo puede escribir en `/var/lib/confluo`). Ajustes en `/etc/confluo/confluo.env`. Abre el firewall con `sudo firewall-cmd --permanent --add-service=confluo && sudo firewall-cmd --reload`. Para dar el rol de administrador: `sudo confluo set-role correo@ejemplo.com admin --system`.
+- **Copia de seguridad**: guarda la carpeta de datos completa, sobre todo `.encryption_key`. Sin esa clave no se pueden leer los archivos cifrados.
+- **Desinstalar**: `sudo dnf remove confluo`. Tus datos se conservan.
+
+Construir el paquete (en Fedora: `sudo dnf install nodejs rpm-build`):
+
+```bash
+npm install
+packaging/fedora/build.sh          # crea dist/confluo-<versión>-1.x86_64.rpm y dist/confluo-<versión>-linux-x64.tar.gz
+packaging/fedora/build.sh arm64    # para Raspberry Pi y otros equipos ARM de 64 bits
+```
+
+El `.tar.gz` sirve para cualquier distribución con systemd: descomprímelo y ejecuta `sudo ./install.sh`. También puedes usarlo sin instalar nada con `./opt/confluo/bin/confluo`.
+
+### Linux, macOS y Windows
+
+Confluo funciona igual en los tres sistemas: solo necesita **Node.js 22.5 o superior** (o Docker). Se usa desde el navegador.
+
+| Sistema | Instalar Node.js 22 | Notas |
+|---|---|---|
+| **Fedora** (41 o superior) | `sudo dnf install nodejs` | Con Docker o Podman: `podman compose up -d --build`. Si montas carpetas propias, añade `:Z` (SELinux). Para abrirlo a otros equipos: `sudo firewall-cmd --add-port=8080/tcp --permanent && sudo firewall-cmd --reload`. |
+| **Ubuntu / Debian** | `curl -fsSL https://deb.nodesource.com/setup_22.x \| sudo -E bash - && sudo apt install -y nodejs` | — |
+| **macOS** | `brew install node@22` (o el instalador de nodejs.org) | Docker Desktop también sirve. |
+| **Windows 10/11** | `winget install OpenJS.NodeJS.LTS` (o el instalador de nodejs.org) | Usa PowerShell. Para copiar el ejemplo: `copy .env.example .env`. Guarda `DATA_DIR` dentro de tu carpeta de usuario: Windows protege esos archivos con sus propios permisos (ACL). |
+
+Después, en cualquiera de ellos:
+
+```bash
+npm install
+npm run build
+npm start          # abre http://localhost:8080
+```
+
+Las pruebas automáticas (`.github/workflows/ci.yml`) se ejecutan en Linux, macOS y Windows en cada cambio que se sube a GitHub.
+
+### Primeros pasos
+1. Regístrate → **Almacenamiento** → añade un *Disco local*, un bucket *S3*, un servidor *WebDAV* o conecta *Google Drive*.
+2. Elige cómo repartir las subidas en **¿Dónde se guarda cada archivo?**
+3. Sube archivos (botón, arrastrar o carpeta completa) y compártelos con clic derecho → **Compartir**.
+
+### Google Drive
+1. En Google Cloud Console crea un proyecto, habilita **Google Drive API** y configura la pantalla de consentimiento (ámbitos `drive`, `userinfo.email`, `userinfo.profile`).
+2. Crea un cliente OAuth de tipo **Aplicación web** con la URI de redirección `PUBLIC_URL/api/oauth/google/callback`.
+3. Pega Client ID y Secret en **Ajustes → Google OAuth** (o usa `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`). Las credenciales se guardan cifradas (AES-256-GCM).
+
+## Configuración
+
+| Variable | Por defecto | Descripción |
+|---|---|---|
+| `PUBLIC_URL` | `http://localhost:PORT` | URL pública; se usa en redirecciones OAuth y enlaces. |
+| `PORT` / `HOST` | `8080` / `0.0.0.0` | Dónde escucha el servidor. |
+| `DATA_DIR` | `./data` | Base de datos SQLite, volúmenes locales y secretos generados. |
+| `SESSION_SECRET`, `ENCRYPTION_KEY` | generados | ≥ 32 caracteres. Si faltan se generan una vez y se guardan en `DATA_DIR`. |
+| `REGISTRATION` | `approval` | `approval`: el administrador aprueba cada cuenta nueva · `open` · `closed`. La primera cuenta siempre puede crearse. |
+| `ENCRYPT_FILES` | `true` | Cifra el contenido (AES-256-GCM) antes de enviarlo a cualquier proveedor. |
+| `SESSION_DAYS` / `SESSION_MAX_DAYS` | `30` / `90` | Caducidad por inactividad y caducidad absoluta de las sesiones. |
+| `MAX_UPLOAD_BYTES` | 10 GB | Tamaño máximo por archivo. |
+| `LOCAL_ROOTS` | — | Directorios (separados por comas) que un admin puede usar como volúmenes locales. |
+| `GOOGLE_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI` | — | Alternativa a configurar Google desde la interfaz. |
+| `SECURE_COOKIES`, `TRUST_PROXY` | auto | Para despliegues detrás de un proxy HTTPS. |
+
+Cambiar el rol de un usuario desde la terminal: `npm run user:role -w server -- correo@ejemplo.com admin`.
+
+## Seguridad
+
+- **Cifrado de contenido:** cada archivo se cifra en el servidor con su propia clave (AES-256-GCM, en bloques de 64 KiB autenticados) antes de llegar a Google Drive, S3, WebDAV o al disco. Los proveedores solo ven datos ilegibles, y cualquier manipulación se detecta. **Guarda `ENCRYPTION_KEY` fuera del servidor: sin ella no se pueden recuperar los archivos.**
+- **Verificación en dos pasos** (TOTP: Google Authenticator, Authy…) con 10 códigos de recuperación de un solo uso.
+- **Aprobación de cuentas nuevas** por el administrador; las cuentas se pueden desactivar al instante.
+- Contraseñas robustas obligatorias, límites contra fuerza bruta, sesiones con caducidad absoluta, protección SSRF y contra DNS rebinding, CSP estricta.
+- Informe completo en [`SECURITY-REPORT.md`](SECURITY-REPORT.md). Las 58 pruebas (`npm test`) incluyen 40 ataques automatizados.
+
+## API
+
+```bash
+curl -X POST "$URL/api/v1/files" -H "Authorization: Bearer cfl_…" \
+  -F "folderId=" -F "file=@foto.jpg" -F "file=@informe.pdf"
+```
+
+| Método | Ruta | Permiso |
+|---|---|---|
+| `GET` | `/api/v1/files?folderId=&q=` | `files:read` |
+| `GET` | `/api/v1/files/:id` · `/api/v1/files/:id/content` | `files:read` |
+| `POST` | `/api/v1/files` (multipart, varios archivos) | `files:write` |
+| `DELETE` | `/api/v1/files/:id?permanent=1` | `files:write` |
+| `POST` | `/api/v1/folders` `{name, parentId}` | `files:write` |
+| `GET` | `/api/v1/storage` | `storage:read` |
+
+La app web usa la API interna `/api/*` (sesión por cookie). Subida directa en streaming: `POST /api/uploads?folderId=` con el archivo como cuerpo, `X-File-Name` y `Content-Length`.
+
+## Estructura
+
+```
+server/src
+  drivers/      local.ts · s3.ts · webdav.ts · gdrive.ts   ← interfaz StorageDriver común
+  services/     routing.ts (elección de cuenta) · files.ts (subida/descarga/Range/traslado) · access.ts (permisos)
+  routes/       auth · accounts · files · uploads · sharing · misc (claves, actividad, admin) · v1
+  db.ts         SQLite + migraciones
+web/src
+  components/   FileBrowser · Layout · Preview · dialogs · DetailsPanel · UploadPanel
+  pages/        Files · Shared · Storage · Duplicates · Activity · Api · Settings · Public · Auth
+```
+
+Añadir un proveedor nuevo consiste en implementar `StorageDriver` (`upload`, `download` con rango, `remove`, `quota`, `list`, `test`) y registrarlo en `drivers/index.ts`.
+
+## Pruebas
+
+```bash
+npm test          # 58 pruebas: 18 de la API + 40 ataques de seguridad automatizados
+npm run typecheck
+```
+
+## Licencia
+
+Apache-2.0. Inspirado en 9Drive de zenhosta (también Apache-2.0).

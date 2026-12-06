@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>Confluo</short>
+  <description>Confluo, drive unificado autoalojado (interfaz web y API).</description>
+  <port protocol="tcp" port="8080"/>
+</service>

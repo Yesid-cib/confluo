@@ -1,0 +1,104 @@
+import type { NextFunction, Request, Response } from 'express'
+import { config } from '../config.js'
+import { now, one, run } from '../db.js'
+import { HttpError, forbidden } from './http.js'
+import { newId, randomToken, sha256 } from './crypto.js'
+
+export interface AuthUser { id: string; name: string; email: string; role: 'admin' | 'user' }
+export interface ApiKeyInfo { id: string; scopes: string[] }
+
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace Express {
+    interface Request { user?: AuthUser; apiKey?: ApiKeyInfo }
+  }
+}
+
+// The __Host- prefix makes browsers refuse the cookie unless it is Secure, host-only and on path "/".
+export const SESSION_COOKIE = config.secureCookies ? '__Host-confluo_session' : 'confluo_session'
+
+export function parseCookies(req: Request): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const i = part.indexOf('=')
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim())
+  }
+  return out
+}
+
+export function createSession(res: Response, req: Request, userId: string) {
+  const token = randomToken(32)
+  const expires = new Date(Date.now() + config.sessionDays * 86400_000)
+  run('INSERT INTO sessions (id, user_id, token_hash, user_agent, ip, expires_at, last_seen_at, created_at) VALUES (?,?,?,?,?,?,?,?)', [
+    newId(), userId, sha256(token), String(req.headers['user-agent'] ?? '').slice(0, 300), req.ip ?? null, expires.toISOString(), now(), now(),
+  ])
+  res.cookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: config.secureCookies, expires, path: '/' })
+}
+
+export function destroySession(req: Request, res: Response) {
+  const token = parseCookies(req)[SESSION_COOKIE]
+  if (token) run('DELETE FROM sessions WHERE token_hash = ?', [sha256(token)])
+  res.clearCookie(SESSION_COOKIE, { path: '/' })
+}
+
+function userFromSession(req: Request): AuthUser | null {
+  const token = parseCookies(req)[SESSION_COOKIE]
+  if (!token) return null
+  const row = one<any>(
+    `SELECT s.id sid, s.expires_at, s.last_seen_at, s.created_at, u.id, u.name, u.email, u.role FROM sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND u.status = 'active'`,
+    [sha256(token)],
+  )
+  if (!row || Date.parse(row.expires_at) < Date.now()) return null
+  if (Date.now() - Date.parse(row.created_at) > config.sessionMaxDays * 86400_000) {
+    run('DELETE FROM sessions WHERE id = ?', [row.sid])
+    return null
+  }
+  // Sliding expiry, written at most once per hour.
+  if (Date.now() - Date.parse(row.last_seen_at) > 3600_000) {
+    run('UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?', [now(), new Date(Date.now() + config.sessionDays * 86400_000).toISOString(), row.sid])
+  }
+  return { id: row.id, name: row.name, email: row.email, role: row.role }
+}
+
+/** Loads the user when present; never fails. */
+export function loadUser(req: Request, _res: Response, next: NextFunction) {
+  req.user = userFromSession(req) ?? undefined
+  next()
+}
+
+export function requireUser(req: Request, _res: Response, next: NextFunction) {
+  if (!req.user) return next(new HttpError(401, 'UNAUTHENTICATED', 'Sign in required'))
+  // Cookie auth: block cross-site form posts. Browsers cannot add this header cross-origin without CORS.
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers['x-confluo'] !== '1') {
+    return next(forbidden('Missing CSRF header'))
+  }
+  next()
+}
+
+export function requireAdmin(req: Request, _res: Response, next: NextFunction) {
+  if (req.user?.role !== 'admin') return next(forbidden('Administrator access required'))
+  next()
+}
+
+export const API_KEY_PREFIX = 'cfl_'
+
+export function requireApiKey(scope: string) {
+  return (req: Request, _res: Response, next: NextFunction) => {
+    const header = req.headers.authorization ?? ''
+    const key = header.startsWith('Bearer ') ? header.slice(7).trim() : String(req.headers['x-api-key'] ?? '')
+    if (!key.startsWith(API_KEY_PREFIX)) return next(new HttpError(401, 'API_KEY_REQUIRED', 'Send your API key as "Authorization: Bearer cfl_..."'))
+    const row = one<any>(
+      `SELECT k.*, u.name, u.email, u.role FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = ? AND u.status = 'active'`, [sha256(key)],
+    )
+    if (!row || row.revoked_at || (row.expires_at && Date.parse(row.expires_at) < Date.now())) {
+      return next(new HttpError(401, 'API_KEY_INVALID', 'Invalid, expired or revoked API key'))
+    }
+    const scopes: string[] = JSON.parse(row.scopes)
+    if (!scopes.includes(scope)) return next(forbidden(`This key lacks the "${scope}" scope`))
+    run('UPDATE api_keys SET last_used_at = ? WHERE id = ?', [now(), row.id])
+    req.user = { id: row.user_id, name: row.name, email: row.email, role: row.role }
+    req.apiKey = { id: row.id, scopes }
+    next()
+  }
+}

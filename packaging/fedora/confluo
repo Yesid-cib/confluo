@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Confluo — lanzador para Linux (Fedora y otras distribuciones).
+#   confluo              abre Confluo en el navegador (arranca el servidor si hace falta)
+#   confluo start|stop|restart|status|logs|serve|set-role|version|help
+set -euo pipefail
+
+# Carpeta de la aplicación: la real de este script (funciona con el enlace /usr/bin/confluo).
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+APP="${CONFLUO_HOME:-$(cd "$(dirname "$SELF")/.." && pwd)}"
+NODE="$APP/runtime/bin/node"
+[ -x "$NODE" ] || NODE="$(command -v node || true)"
+[ -n "$NODE" ] || { echo "confluo: no se encontró Node.js en $APP/runtime" >&2; exit 1; }
+SERVER="$APP/server/index.js"
+VERSION="$(cat "$APP/VERSION" 2>/dev/null || echo desconocida)"
+
+# ---- Modo usuario: datos en tu carpeta personal, solo accesible desde este equipo ----
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+CONF_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+USER_CONF="$CONF_HOME/confluo/confluo.env"
+
+load_user_env() {
+  export DATA_DIR="${CONFLUO_DATA:-$DATA_HOME/confluo}"
+  export WEB_DIST="$APP/web"
+  export NODE_ENV=production
+  # Valores por defecto del modo escritorio: puerto propio y solo localhost.
+  export PORT="${CONFLUO_PORT:-8484}"
+  export HOST="${CONFLUO_HOST:-127.0.0.1}"
+  if [ -f "$USER_CONF" ]; then set -a; . "$USER_CONF"; set +a; fi
+  export PUBLIC_URL="${PUBLIC_URL:-http://localhost:$PORT}"
+  umask 077
+  mkdir -p "$DATA_DIR" "$STATE_HOME/confluo"
+  LOG="$STATE_HOME/confluo/confluo.log"
+  PIDFILE="$STATE_HOME/confluo/confluo.pid"
+}
+
+write_default_user_conf() {
+  [ -f "$USER_CONF" ] && return 0
+  mkdir -p "$(dirname "$USER_CONF")"
+  ( umask 077; cat > "$USER_CONF" <<CONF
+# Configuración de Confluo para ${USER:-$(id -un)} (modo escritorio). Se lee al arrancar.
+# Cambia el puerto si 8484 está ocupado:
+# PORT=8484
+# Para que otros equipos de tu red entren, usa HOST=0.0.0.0 y abre el puerto en firewalld.
+# HOST=127.0.0.1
+# Inicio de sesión con Google (opcional):
+# GOOGLE_CLIENT_ID=
+# GOOGLE_CLIENT_SECRET=
+# Registro de cuentas nuevas: open | approval | closed
+# REGISTRATION=approval
+CONF
+  )
+}
+
+running_pid() {
+  [ -f "$PIDFILE" ] || return 1
+  local pid; pid="$(cat "$PIDFILE" 2>/dev/null || true)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && grep -q "confluo\|index.js" "/proc/$pid/cmdline" 2>/dev/null && { echo "$pid"; return 0; }
+  return 1
+}
+
+healthy() {
+  local url="http://127.0.0.1:$PORT/api/health"
+  if command -v curl >/dev/null; then curl -fsS --max-time 2 "$url" >/dev/null 2>&1
+  else "$NODE" -e "fetch('$url').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"; fi
+}
+
+notify() {
+  echo "$1" >&2
+  command -v notify-send >/dev/null && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && notify-send -i confluo "Confluo" "$1" || true
+}
+
+start_bg() {
+  load_user_env; write_default_user_conf
+  if pid="$(running_pid)"; then echo "Confluo ya está en marcha (pid $pid) en $PUBLIC_URL"; return 0; fi
+  if healthy; then echo "Ya hay un Confluo respondiendo en $PUBLIC_URL"; return 0; fi
+  cd "$DATA_DIR"
+  echo "--- $(date -Is) arranque $VERSION ---" >> "$LOG"
+  setsid "$NODE" --disable-warning=ExperimentalWarning "$SERVER" >> "$LOG" 2>&1 < /dev/null &
+  echo $! > "$PIDFILE"
+  for _ in $(seq 1 60); do
+    healthy && { echo "Confluo en marcha en $PUBLIC_URL (datos: $DATA_DIR)"; return 0; }
+    kill -0 "$(cat "$PIDFILE")" 2>/dev/null || break
+    sleep 0.25
+  done
+  notify "Confluo no pudo arrancar. Revisa el registro: $LOG"
+  tail -n 20 "$LOG" >&2 || true
+  return 1
+}
+
+stop_bg() {
+  load_user_env
+  if pid="$(running_pid)"; then
+    kill "$pid"; for _ in $(seq 1 40); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+    kill -0 "$pid" 2>/dev/null && kill -9 "$pid" || true
+    rm -f "$PIDFILE"; echo "Confluo detenido."
+  else echo "Confluo no estaba en marcha."; fi
+}
+
+open_ui() {
+  # Si el servicio del sistema está activo, abre ese en vez de arrancar otro.
+  if command -v systemctl >/dev/null && systemctl is-active --quiet confluo.service 2>/dev/null; then
+    local port; port="$(sed -n 's/^PORT=//p' /etc/confluo/confluo.env 2>/dev/null | tail -1)"
+    URL="http://localhost:${port:-8080}"
+  else
+    start_bg || exit 1
+    URL="$PUBLIC_URL"
+  fi
+  if command -v xdg-open >/dev/null && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    xdg-open "$URL" >/dev/null 2>&1 &
+  else
+    echo "Abre en tu navegador: $URL"
+  fi
+}
+
+usage() {
+  cat <<USAGE
+Confluo $VERSION — une varias cuentas de almacenamiento en un solo drive.
+
+Uso: confluo [orden]
+  (sin orden) | open   Arranca Confluo en segundo plano y lo abre en el navegador
+  start                Arranca en segundo plano sin abrir el navegador
+  stop | restart       Detiene / reinicia el Confluo de tu usuario
+  status               Muestra si está en marcha, la dirección y dónde guarda los datos
+  logs                 Muestra el registro (Ctrl+C para salir)
+  serve                Arranca en primer plano (útil para depurar)
+  set-role CORREO admin|user [--system]
+                       Cambia el rol de una cuenta (--system: la del servicio del sistema)
+  version | help
+
+Modo escritorio: datos en ${CONFLUO_DATA:-~/.local/share/confluo}, configuración en ~/.config/confluo/confluo.env
+Modo servidor:   sudo systemctl enable --now confluo   (configuración en /etc/confluo/confluo.env)
+USAGE
+}
+
+cmd="${1:-open}"; shift || true
+case "$cmd" in
+  open) open_ui ;;
+  start) start_bg ;;
+  stop) stop_bg ;;
+  restart) stop_bg; start_bg ;;
+  status)
+    load_user_env
+    if pid="$(running_pid)"; then echo "En marcha (pid $pid) · $PUBLIC_URL · datos: $DATA_DIR"; else echo "Detenido · datos: $DATA_DIR"; fi
+    if command -v systemctl >/dev/null; then echo "Servicio del sistema: $(systemctl is-active confluo.service 2>/dev/null || true)"; fi ;;
+  logs) load_user_env; touch "$LOG"; exec tail -n 50 -f "$LOG" ;;
+  serve) load_user_env; write_default_user_conf; cd "$DATA_DIR"; exec "$NODE" --disable-warning=ExperimentalWarning "$SERVER" ;;
+  set-role)
+    [ $# -ge 2 ] || { usage; exit 1; }
+    if [ "${3:-}" = "--system" ]; then
+      [ "$(id -u)" = 0 ] || { echo "Usa sudo para cambiar roles del servicio del sistema." >&2; exit 1; }
+      cd /var/lib/confluo
+      if command -v runuser >/dev/null; then AS=(runuser -u confluo --); else AS=(setpriv --reuid=confluo --regid=confluo --init-groups); fi
+      exec "${AS[@]}" env DATA_DIR=/var/lib/confluo "$NODE" --disable-warning=ExperimentalWarning "$APP/server/cli/set-role.js" "$1" "$2"
+    fi
+    load_user_env; cd "$DATA_DIR"
+    exec "$NODE" --disable-warning=ExperimentalWarning "$APP/server/cli/set-role.js" "$1" "$2" ;;
+  version|--version|-v) echo "Confluo $VERSION (Node $("$NODE" -v))" ;;
+  help|--help|-h) usage ;;
+  *) usage; exit 1 ;;
+esac

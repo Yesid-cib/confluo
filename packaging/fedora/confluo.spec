@@ -1,0 +1,100 @@
+# Paquete RPM de Confluo. Se construye con packaging/fedora/build.sh, que prepara
+# el árbol precompilado (servidor empaquetado + web + runtime de Node) en Source0.
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+%global _build_id_links none
+%global __requires_exclude_from ^/opt/confluo/.*$
+%global __provides_exclude_from ^/opt/confluo/.*$
+
+Name:           confluo
+Version:        %{confluo_version}
+Release:        1%{?dist}
+Summary:        Une varias cuentas de almacenamiento en un solo drive autoalojado
+License:        Apache-2.0
+URL:            https://github.com/zenhosta/9drive
+Source0:        confluo-%{version}-linux-%{confluo_arch}.tar.gz
+ExclusiveArch:  %{rpm_arch}
+AutoReqProv:    no
+
+Requires:       glibc
+Requires:       bash
+Requires(pre):  shadow-utils
+Recommends:     xdg-utils
+Recommends:     curl
+Suggests:       libnotify
+
+%description
+Confluo une Google Drive, S3, WebDAV y discos locales en un solo drive con
+interfaz web: orden alfabético, etiqueta de cuenta y fecha en cada archivo,
+cifrado AES-256-GCM de los archivos, verificación en dos pasos y enlaces
+compartidos con contraseña.
+
+Se puede usar como aplicación de escritorio (comando "confluo" o el menú de
+aplicaciones) o como servicio del sistema (systemctl enable --now confluo).
+Incluye su propio runtime de Node.js, así que no necesita dependencias extra.
+
+%prep
+%setup -q -n confluo-%{version}
+
+%build
+# Nada que compilar: el árbol viene precompilado.
+
+%install
+mkdir -p %{buildroot}/opt/confluo
+cp -a opt/confluo/. %{buildroot}/opt/confluo/
+mkdir -p %{buildroot}%{_bindir}
+ln -s ../../opt/confluo/bin/confluo %{buildroot}%{_bindir}/confluo
+install -Dm0644 packaging/confluo.service  %{buildroot}/usr/lib/systemd/system/confluo.service
+install -Dm0644 packaging/confluo.sysusers %{buildroot}/usr/lib/sysusers.d/confluo.conf
+install -Dm0600 packaging/confluo.env      %{buildroot}%{_sysconfdir}/confluo/confluo.env
+install -Dm0644 packaging/confluo.desktop  %{buildroot}%{_datadir}/applications/confluo.desktop
+install -Dm0644 packaging/confluo.svg      %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/confluo.svg
+install -Dm0644 packaging/firewalld-confluo.xml %{buildroot}%{_prefix}/lib/firewalld/services/confluo.xml
+install -dm0700 %{buildroot}/var/lib/confluo
+
+%pre
+getent group confluo >/dev/null || groupadd -r confluo
+getent passwd confluo >/dev/null || useradd -r -g confluo -d /var/lib/confluo -s /usr/sbin/nologin -c "Confluo" confluo
+exit 0
+
+%post
+if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || :; fi
+touch --no-create %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
+command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
+command -v update-desktop-database >/dev/null && update-desktop-database -q %{_datadir}/applications >/dev/null 2>&1 || :
+if [ $1 -eq 1 ]; then
+  echo "Confluo instalado. Ábrelo desde el menú de aplicaciones o con: confluo"
+  echo "Como servicio para toda la red: sudo systemctl enable --now confluo"
+fi
+exit 0
+
+%preun
+if [ $1 -eq 0 ] && [ -d /run/systemd/system ]; then
+  systemctl --no-reload disable --now confluo.service >/dev/null 2>&1 || :
+fi
+exit 0
+
+%postun
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload >/dev/null 2>&1 || :
+  if [ $1 -ge 1 ]; then systemctl try-restart confluo.service >/dev/null 2>&1 || :; fi
+fi
+command -v update-desktop-database >/dev/null && update-desktop-database -q %{_datadir}/applications >/dev/null 2>&1 || :
+exit 0
+
+%files
+%license opt/confluo/LICENSE
+/opt/confluo
+%{_bindir}/confluo
+/usr/lib/systemd/system/confluo.service
+/usr/lib/sysusers.d/confluo.conf
+%dir %attr(0700,root,root) %{_sysconfdir}/confluo
+%config(noreplace) %attr(0600,root,root) %{_sysconfdir}/confluo/confluo.env
+%{_datadir}/applications/confluo.desktop
+%{_datadir}/icons/hicolor/scalable/apps/confluo.svg
+%{_prefix}/lib/firewalld/services/confluo.xml
+%dir %attr(0700,confluo,confluo) /var/lib/confluo
+
+%changelog
+* Sun Dec 06 2026 Confluo <confluo@localhost> - 1.1.0-1
+- Primer paquete para Fedora: aplicación de escritorio y servicio systemd.

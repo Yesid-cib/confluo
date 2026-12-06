@@ -1,0 +1,14 @@
+services:
+  confluo:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:8080"
+    volumes:
+      - confluo-data:/data
+      # Optional: mount extra disks and list them in LOCAL_ROOTS
+      # On Fedora/RHEL (SELinux) add ":Z" to bind mounts:  - /mnt/disco1:/mnt/disco1:Z
+      # - /mnt/disco1:/mnt/disco1
+volumes:
+  confluo-data:

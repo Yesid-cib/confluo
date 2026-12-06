@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Confluo
+GenericName=Drive unificado
+GenericName[en]=Unified drive
+Comment=Une tus cuentas de almacenamiento en un solo drive
+Comment[en]=Combine your storage accounts into a single drive
+Exec=confluo open
+Icon=confluo
+Terminal=false
+Categories=Network;FileTransfer;Utility;
+Keywords=drive;nube;cloud;storage;almacenamiento;s3;webdav;
+StartupNotify=false
+Actions=stop;
+
+[Desktop Action stop]
+Name=Detener Confluo
+Name[en]=Stop Confluo
+Exec=confluo stop

@@ -1,0 +1,50 @@
+[Unit]
+Description=Confluo — drive unificado autoalojado
+Documentation=https://github.com/zenhosta/9drive
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=confluo
+Group=confluo
+Environment=NODE_ENV=production DATA_DIR=/var/lib/confluo WEB_DIST=/opt/confluo/web PORT=8080 HOST=0.0.0.0
+EnvironmentFile=-/etc/confluo/confluo.env
+WorkingDirectory=/var/lib/confluo
+StateDirectory=confluo
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/confluo/runtime/bin/node --disable-warning=ExperimentalWarning /opt/confluo/server/index.js
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+
+# Endurecimiento: el proceso solo puede escribir en /var/lib/confluo.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @mount @swap @reboot @obsolete @debug @cpu-emulation
+# Para usar carpetas del disco como volumen (LOCAL_ROOTS), añádelas aquí con
+# "sudo systemctl edit confluo":  ReadWritePaths=/srv/mis-archivos
+
+[Install]
+WantedBy=multi-user.target

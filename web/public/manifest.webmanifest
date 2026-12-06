@@ -1,0 +1,1 @@
+{ "name": "Confluo", "short_name": "Confluo", "start_url": "/", "display": "standalone", "background_color": "#0f1220", "theme_color": "#5b7cfa", "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }] }
