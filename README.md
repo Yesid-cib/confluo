@@ -25,7 +25,9 @@ Confluo es una reimplementación **desde cero** de la idea de [9Drive](https://g
 ## Qué hace
 
 **Almacenamiento**
-- Proveedores: **Google Drive** (OAuth), **S3** compatible (AWS, R2, B2, MinIO, Wasabi…), **WebDAV** (Nextcloud, ownCloud, NAS…) y **disco local**.
+- Proveedores: **Google Drive** (sin proyecto de Google Cloud, o con tu propia app de Google), **S3** compatible (AWS, R2, B2, MinIO, Wasabi…), **WebDAV** (Nextcloud, ownCloud, NAS…) y **disco local**.
+- **Hasta 4 cuentas de Google** por usuario: los 15 GB gratuitos de cada una se suman en un solo **almacenamiento compartido** (4 × 15 GB = 60 GB) y Confluo reparte los archivos entre ellas.
+- **Pasar desde Google Drive**: explora tu Drive (también «Compartido conmigo»), elige archivos o carpetas completas y tráelos a Confluo, copiándolos o moviéndolos (los originales van a la papelera de Google). Los documentos de Google se convierten a Word, Excel o PowerPoint.
 - Cuota combinada, uso por cuenta y desglose por tipo de archivo.
 - Enrutamiento de subidas: *más espacio libre*, *equilibrado* (mismo % de uso), *rotación*, *prioridad* y *llenar en orden*.
 - **Reglas por tipo** (p. ej. vídeos → S3, fotos → Drive) y **reserva de seguridad** (% que nunca se llena).
@@ -51,9 +53,14 @@ Confluo es una reimplementación **desde cero** de la idea de [9Drive](https://g
 - API REST `/api/v1` con claves (`cfl_…`) con **permisos** (`files:read`, `files:write`, `storage:read`), caducidad opcional, último uso y revocación. Ejemplos en cURL, JavaScript y Python dentro de la app.
 
 **Cuentas y administración**
-- Registro con email/contraseña o **Google**; la primera cuenta es administradora.
+- Registro con email/contraseña o **Google** (entrar con Google conecta tu Google Drive al almacenamiento automáticamente); la primera cuenta es administradora.
 - Gestión de **sesiones activas**, cambio de contraseña (cierra las demás sesiones), gestión de **usuarios y roles**, credenciales de Google desde la interfaz y **copia de seguridad** de la base de datos.
 - Registro de actividad legible con filtros.
+
+**Interfaz**
+- Diseño minimalista: superficies neutras, un solo color de acento y botones principales en negro (en blanco con el modo oscuro).
+- Efectos en los botones: al pasar el ratón suben un poco y ganan sombra, un brillo recorre los principales y al pulsarlos se hunden con una onda que sale del punto del clic. Si el sistema tiene activado «reducir movimiento», se desactivan.
+- Modo claro y oscuro (sigue al del sistema), español e inglés, y diseño adaptado al móvil.
 
 ## Diferencias con 9Drive
 
@@ -102,7 +109,7 @@ npm run dev
 Confluo se distribuye como programa para Fedora, con su propio Node.js incluido (no hace falta instalar nada más):
 
 ```bash
-sudo dnf install ./confluo-1.1.0-1.x86_64.rpm
+sudo dnf install ./confluo-1.2.0-1.x86_64.rpm      # instala también rclone (para Google Drive)
 confluo                                   # o búscalo como "Confluo" en el menú de aplicaciones
 ```
 
@@ -147,10 +154,31 @@ Las pruebas automáticas (`.github/workflows/ci.yml`) se ejecutan en Linux, macO
 2. Elige cómo repartir las subidas en **¿Dónde se guarda cada archivo?**
 3. Sube archivos (botón, arrastrar o carpeta completa) y compártelos con clic derecho → **Compartir**.
 
-### Google Drive
+### Google Drive sin Google Cloud (recomendado si el equipo es el servidor)
+
+No hace falta crear nada en Google Cloud. Confluo usa **[rclone](https://rclone.org)**, un programa libre que ya tiene su propio acceso aprobado por Google:
+
+```bash
+sudo dnf install rclone        # el paquete .rpm de Confluo ya lo instala solo
+```
+
+1. Abre Confluo **en el mismo equipo** donde corre (`confluo` en Fedora, o http://localhost:8484).
+2. Pulsa **Continuar con Google**. Se abre la página de Google: elige tu cuenta y acepta. Confluo crea tu usuario y conecta ese Google Drive a tu almacenamiento.
+3. En **Almacenamiento → Google Drive** conecta hasta 3 cuentas más (máximo 4, se cambia con `MAX_GOOGLE_ACCOUNTS`). Entrar con cualquiera de ellas abre tu mismo usuario.
+4. Usa **Pasar desde Google Drive** para traer los archivos que ya tienes en esas cuentas.
+
+Cómo se protege:
+- Google responde a `127.0.0.1` del propio equipo, así que **solo se puede iniciar sesión con Google desde ese equipo**. Nadie en la red puede iniciar un acceso ni engañarte para que lo apruebes.
+- El token de Google se guarda **cifrado** en la base de datos de Confluo y solo llega a rclone por variables de entorno: nunca en la línea de órdenes ni en archivos de configuración.
+- Todo lo que llega a Google va **cifrado** con nombres aleatorios (`…-confluo.bin`): Google no ve ni el contenido ni los nombres de tus archivos.
+- Recomendado: activa el **cifrado de disco** de Fedora (LUKS, la casilla «Cifrar mis datos» al instalar) para proteger también la base de datos y `ENCRYPTION_KEY` si te roban el equipo.
+
+Límite: rclone comparte su acceso de Google con todos sus usuarios, y Google limita cuántas peticiones acepta. Si mueves miles de archivos puede ir más lento. Para un uso intensivo, o para entrar con Google desde otros equipos, usa una app de Google propia (abajo).
+
+### Google Drive con una app de Google propia (opcional)
 1. En Google Cloud Console crea un proyecto, habilita **Google Drive API** y configura la pantalla de consentimiento (ámbitos `drive`, `userinfo.email`, `userinfo.profile`).
 2. Crea un cliente OAuth de tipo **Aplicación web** con la URI de redirección `PUBLIC_URL/api/oauth/google/callback`.
-3. Pega Client ID y Secret en **Ajustes → Google OAuth** (o usa `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`). Las credenciales se guardan cifradas (AES-256-GCM).
+3. Pega Client ID y Secret en **Ajustes → Google OAuth** (o usa `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`). Las credenciales se guardan cifradas (AES-256-GCM). Con una app propia, «Continuar con Google» funciona desde cualquier equipo.
 
 ## Configuración
 
@@ -165,18 +193,21 @@ Las pruebas automáticas (`.github/workflows/ci.yml`) se ejecutan en Linux, macO
 | `SESSION_DAYS` / `SESSION_MAX_DAYS` | `30` / `90` | Caducidad por inactividad y caducidad absoluta de las sesiones. |
 | `MAX_UPLOAD_BYTES` | 10 GB | Tamaño máximo por archivo. |
 | `LOCAL_ROOTS` | — | Directorios (separados por comas) que un admin puede usar como volúmenes locales. |
-| `GOOGLE_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI` | — | Alternativa a configurar Google desde la interfaz. |
+| `MAX_GOOGLE_ACCOUNTS` | `4` | Cuántas cuentas de Google puede enlazar cada usuario. |
+| `RCLONE_BIN` | `rclone` | Ruta de rclone, si no está en el `PATH`. |
+| `GOOGLE_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI` | — | App de Google propia (opcional); alternativa a configurarla desde la interfaz. |
 | `SECURE_COOKIES`, `TRUST_PROXY` | auto | Para despliegues detrás de un proxy HTTPS. |
 
 Cambiar el rol de un usuario desde la terminal: `npm run user:role -w server -- correo@ejemplo.com admin`.
 
 ## Seguridad
 
-- **Cifrado de contenido:** cada archivo se cifra en el servidor con su propia clave (AES-256-GCM, en bloques de 64 KiB autenticados) antes de llegar a Google Drive, S3, WebDAV o al disco. Los proveedores solo ven datos ilegibles, y cualquier manipulación se detecta. **Guarda `ENCRYPTION_KEY` fuera del servidor: sin ella no se pueden recuperar los archivos.**
+- **Cifrado de contenido:** cada archivo se cifra en el servidor con su propia clave (AES-256-GCM, en bloques de 64 KiB autenticados) antes de llegar a Google Drive, S3, WebDAV o al disco. Los proveedores solo ven datos ilegibles con **nombres aleatorios**, y cualquier manipulación se detecta. **Guarda `ENCRYPTION_KEY` fuera del servidor: sin ella no se pueden recuperar los archivos.**
 - **Verificación en dos pasos** (TOTP: Google Authenticator, Authy…) con 10 códigos de recuperación de un solo uso.
 - **Aprobación de cuentas nuevas** por el administrador; las cuentas se pueden desactivar al instante.
 - Contraseñas robustas obligatorias, límites contra fuerza bruta, sesiones con caducidad absoluta, protección SSRF y contra DNS rebinding, CSP estricta.
-- Informe completo en [`SECURITY-REPORT.md`](SECURITY-REPORT.md). Las 58 pruebas (`npm test`) incluyen 40 ataques automatizados.
+- Google sin Google Cloud: inicio de sesión **solo desde el propio equipo**, token de Google cifrado y fuera de la línea de órdenes.
+- Informe completo en [`SECURITY-REPORT.md`](SECURITY-REPORT.md). Las 70 pruebas (`npm test`) incluyen 40 ataques automatizados y 5 pruebas de seguridad de la conexión con Google.
 
 ## API
 
@@ -200,9 +231,9 @@ La app web usa la API interna `/api/*` (sesión por cookie). Subida directa en s
 
 ```
 server/src
-  drivers/      local.ts · s3.ts · webdav.ts · gdrive.ts   ← interfaz StorageDriver común
+  drivers/      local.ts · s3.ts · webdav.ts · gdrive.ts (OAuth) · rdrive.ts (rclone)   ← interfaz StorageDriver común
   services/     routing.ts (elección de cuenta) · files.ts (subida/descarga/Range/traslado) · access.ts (permisos)
-  routes/       auth · accounts · files · uploads · sharing · misc (claves, actividad, admin) · v1
+  routes/       auth · google-local (Google sin Google Cloud) · drive (pasar desde Google Drive) · accounts · files · uploads · sharing · misc · v1
   db.ts         SQLite + migraciones
 web/src
   components/   FileBrowser · Layout · Preview · dialogs · DetailsPanel · UploadPanel
@@ -214,7 +245,7 @@ Añadir un proveedor nuevo consiste en implementar `StorageDriver` (`upload`, `d
 ## Pruebas
 
 ```bash
-npm test          # 58 pruebas: 18 de la API + 40 ataques de seguridad automatizados
+npm test          # 70 pruebas: 18 de la API, 40 ataques de seguridad y 12 de Google Drive (con un rclone simulado)
 npm run typecheck
 ```
 

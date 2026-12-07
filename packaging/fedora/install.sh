@@ -28,6 +28,11 @@ command -v update-desktop-database >/dev/null && update-desktop-database -q /usr
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
 [ -d /run/systemd/system ] && systemctl daemon-reload && systemctl try-restart confluo.service || true
 
+if ! command -v rclone >/dev/null; then
+  echo "Aviso: para conectar Google Drive sin Google Cloud instala rclone:"
+  echo "  Fedora: sudo dnf install rclone · Ubuntu/Debian: sudo apt install rclone"
+fi
+
 cat <<MSG
 Listo.
   · Aplicación de escritorio: búscala como "Confluo" en el menú, o escribe: confluo

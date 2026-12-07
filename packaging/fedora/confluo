@@ -43,7 +43,10 @@ write_default_user_conf() {
 # PORT=8484
 # Para que otros equipos de tu red entren, usa HOST=0.0.0.0 y abre el puerto en firewalld.
 # HOST=127.0.0.1
-# Inicio de sesión con Google (opcional):
+# Google Drive funciona sin Google Cloud gracias a rclone: pulsa "Continuar con Google".
+# Cuántas cuentas de Google puedes enlazar (sus GB se suman):
+# MAX_GOOGLE_ACCOUNTS=4
+# App de Google propia (opcional, solo para entrar con Google desde otros equipos):
 # GOOGLE_CLIENT_ID=
 # GOOGLE_CLIENT_SECRET=
 # Registro de cuentas nuevas: open | approval | closed

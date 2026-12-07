@@ -6,6 +6,8 @@ import { loadUser, requireUser } from './lib/auth.js'
 import { HttpError, forbidden } from './lib/http.js'
 import { accountsRouter, storageRouter } from './routes/accounts.js'
 import { authRouter, oauthRouter } from './routes/auth.js'
+import { driveRouter } from './routes/drive.js'
+import { googleLocalRouter } from './routes/google-local.js'
 import { filesRouter, foldersRouter } from './routes/files.js'
 import { activityRouter, adminRouter, keysRouter } from './routes/misc.js'
 import { invitesRouter, publicRouter, sharesRouter } from './routes/sharing.js'
@@ -56,10 +58,12 @@ export function createApp() {
   app.use('/api/public', publicRouter)
   app.use('/api/auth', authRouter)
   app.use('/api/oauth', oauthRouter)
+  app.use('/api/google-local', googleLocalRouter)
 
   // Everything below needs a signed-in user.
   app.use('/api/accounts', requireUser, accountsRouter)
   app.use('/api/storage', requireUser, storageRouter)
+  app.use('/api/drive', requireUser, driveRouter)
   app.use('/api/folders', requireUser, foldersRouter)
   app.use('/api/uploads', requireUser, uploadsRouter)
   app.use('/api/shares', requireUser, sharesRouter)

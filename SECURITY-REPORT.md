@@ -1,6 +1,6 @@
 # Informe de seguridad — Confluo
 
-**Fecha:** 6 de diciembre de 2026 (tres rondas) · **Alcance:** servidor (`server/`), interfaz web (`web/`) y dependencias.
+**Fecha:** 6–7 de diciembre de 2026 (cuatro rondas) · **Alcance:** servidor (`server/`), interfaz web (`web/`) y dependencias.
 **Método:** revisión manual del código y pruebas de ataque automatizadas.
 
 Cada vulnerabilidad se reprodujo **antes** de corregirla con un test que intenta el ataque (`server/test/security.test.ts`). El test solo pasa si el ataque queda bloqueado.
@@ -10,6 +10,7 @@ Cada vulnerabilidad se reprodujo **antes** de corregirla con un test que intenta
 | Ronda 1 (`security.test.ts`) | **1 / 19** superadas | **19 / 19** |
 | Ronda 2 (`security2.test.ts`) | **2 / 11** superadas | **11 / 11** |
 | Ronda 3 (`security3.test.ts`, capas nuevas) | — | **10 / 10** |
+| Ronda 4 (`google-local.test.ts`, Google sin Google Cloud) | — | **12 / 12** |
 | Pruebas funcionales (`api.test.ts`) | 18 / 18 | 18 / 18 (sin regresiones) |
 | `npm audit` | 3 avisos (moderados) | **0 vulnerabilidades** |
 | Errores en consola del navegador (con la nueva CSP) | — | 0 |
@@ -76,6 +77,27 @@ La ronda 3 no solo corrige fallos: añade capas para que, **aunque algo falle** 
 
 > ⚠️ **Importante:** con el cifrado activo, la clave `ENCRYPTION_KEY` (o el archivo `DATA_DIR/.encryption_key`) es imprescindible para leer los archivos. **Guarda una copia fuera del servidor.** Si se pierde, los archivos no se pueden recuperar. Los archivos subidos antes de esta versión siguen legibles; los nuevos se guardan cifrados.
 
+## Ronda 4: Google Drive sin Google Cloud
+
+La versión 1.2.0 conecta Google Drive a través de **rclone**, sin proyecto de Google Cloud, y permite **pasar archivos desde Google Drive**. Es una superficie nueva: un programa externo, tokens de Google y un inicio de sesión que no controla Confluo. Antes de publicarla se analizó cómo atacarla, y cada defensa tiene una prueba.
+
+| # | Riesgo analizado | Defensa | Prueba |
+|---|---|---|---|
+| G-1 | **Robo del token de Google** desde la lista de procesos (`ps`) o desde archivos de configuración. | El token se guarda **cifrado** en la base de datos y llega a rclone **solo por variables de entorno**. rclone usa configuración **en memoria** (`--config ""`): nada se escribe en disco. A rclone solo se le pasan las variables imprescindibles, nunca `SESSION_SECRET` ni `ENCRYPTION_KEY`. | G06 revisa todos los argumentos con los que se lanzó rclone: el token no aparece. |
+| G-2 | **Phishing de consentimiento:** alguien de la red inicia un «Entrar con Google» y engaña a la víctima para que apruebe el acceso. Así acabaría dentro de la cuenta de ella. | El inicio de sesión con Google sin Google Cloud **solo se acepta desde el propio equipo** (conexión de `127.0.0.1`/`::1` sin cabeceras de proxy). Google, además, solo responde a `127.0.0.1:53682` de ese equipo. | G10: la misma petición llegada a través de un proxy (`X-Forwarded-For`) se rechaza con `GOOGLE_LOCAL_ONLY`. |
+| G-3 | **Secuestro del inicio de sesión:** otro navegador consulta el estado y se queda con la sesión que la víctima acaba de aprobar. | Cada inicio de sesión queda **ligado al navegador** que lo empezó con una cookie `httpOnly` + `SameSite=Strict` (se guarda solo su hash). Solo puede haber uno a la vez, caduca en 5 minutos y el token se entrega **una sola vez**. | G10: otro navegador recibe 404. |
+| G-4 | **Confusión de cuentas:** una cuenta de Google enlazada a dos usuarios, o fusionarse con una cuenta con contraseña creada por otra persona. | Una identidad de Google (su `permissionId` estable, nunca el nombre ni la etiqueta) pertenece a **un solo usuario**. Entrar con ella abre siempre ese usuario. Una cuenta con contraseña que nunca enlazó ese Google no se fusiona (`account_exists`). | G04, G05 |
+| G-5 | **Rutas maliciosas** (`p:../../etc`) para leer fuera de Google Drive o de la cuenta. | Los identificadores se validan: prefijo `p:`/`s:`, sin `..`, sin `/` inicial y sin caracteres de control. rclone se lanza con una lista de argumentos, sin shell. | G09 |
+| G-6 | **Leer el Drive de otro usuario** con su id de cuenta. | Explorar e importar exigen que la cuenta de Google sea del usuario (404 en caso contrario). | G11 |
+| G-7 | **Agotar recursos** con importaciones enormes o inicios de sesión en bucle. | Máximo 5000 archivos y 20 niveles por importación, 500 elementos por selección, una importación por usuario, límite de intentos al iniciar sesión y caducidad de 5 minutos. | G03, G12 (límite de 4 cuentas, también con app propia) |
+| G-8 | **Privacidad frente a Google:** antes, Google veía el **nombre** de cada archivo aunque el contenido fuera cifrado. | Con el cifrado activo, los proveedores reciben **nombres aleatorios** (`…-confluo.bin`) y el tipo genérico `application/octet-stream`. | G06: el nombre real no aparece en Google y el contenido no se puede leer. |
+| G-9 | **Pérdida de datos al mover** desde Google Drive. | Los originales van a la **papelera** de Google, de donde se pueden recuperar durante 30 días. Solo se borran después de copiarse bien. Los documentos de Google nunca se mueven, porque convertirlos a Office no es exacto. Importar dos veces no duplica archivos. | G07, G08 |
+
+Riesgos que quedan:
+- **El acceso de rclone a Google es compartido** por todos los usuarios de rclone y Google lo limita. Con muchas operaciones puede ir lento. No es un riesgo de seguridad, pero para un uso intensivo conviene una app de Google propia.
+- **Equipos con varios usuarios del sistema:** cualquiera que tenga sesión en el mismo equipo cuenta como «local» y puede iniciar un acceso con Google. Nunca abras un enlace `http://127.0.0.1:53682/…` que te haya enviado otra persona.
+- **Quien controle el equipo controla la cuenta.** Si el equipo es el servidor, activa el **cifrado de disco** (LUKS en Fedora) y una contraseña de sesión: así protegen la base de datos, los tokens y `ENCRYPTION_KEY` aunque roben el equipo.
+
 ## Controles verificados (ya eran correctos)
 
 - **IDOR:** un usuario no puede leer, descargar, renombrar, borrar, comprimir, compartir ni sincronizar archivos o cuentas de otro (devuelve 404/403).
@@ -100,6 +122,6 @@ La ronda 3 no solo corrige fallos: añade capas para que, **aunque algo falle** 
 ## Cómo repetir la prueba
 
 ```bash
-npm test          # 58 pruebas: 18 funcionales + 40 de seguridad
+npm test          # 70 pruebas: 18 funcionales, 40 de seguridad y 12 de Google Drive (5 de ellas de seguridad)
 npm audit         # 0 vulnerabilidades
 ```

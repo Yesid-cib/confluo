@@ -1,6 +1,9 @@
 import type { Readable } from 'node:stream'
 
-export type ProviderId = 'local' | 's3' | 'webdav' | 'gdrive'
+export type ProviderId = 'local' | 's3' | 'webdav' | 'gdrive' | 'gdrive_rc'
+
+/** Both ways of connecting a Google account (own OAuth app, or rclone on this device). */
+export const GOOGLE_PROVIDERS = ['gdrive', 'gdrive_rc'] as const
 
 export interface UploadInput {
   stream: Readable

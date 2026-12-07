@@ -12,9 +12,8 @@ import { Bar } from './ui'
 export function Logo({ size = 30 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden>
-      <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#5b7cfa" /><stop offset="1" stopColor="#22c3a6" /></linearGradient></defs>
-      <rect width="64" height="64" rx="16" fill="url(#lg)" />
-      <path d="M14 22c8 0 10 10 18 10s10-10 18-10M14 32c8 0 10 10 18 10s10-10 18-10" stroke="#fff" strokeWidth="5" fill="none" strokeLinecap="round" />
+      <rect width="64" height="64" rx="16" style={{ fill: 'var(--ink)' }} />
+      <path d="M14 22c8 0 10 10 18 10s10-10 18-10M14 32c8 0 10 10 18 10s10-10 18-10" style={{ stroke: 'var(--on-ink)' }} strokeWidth="5" fill="none" strokeLinecap="round" />
     </svg>
   )
 }
@@ -40,7 +39,7 @@ export function Layout() {
     { to: '/storage', icon: Database, label: t('Almacenamiento') },
     { to: '/duplicates', icon: Copy, label: t('Duplicados') },
     { to: '/activity', icon: Activity, label: t('Actividad') },
-    { to: '/api', icon: KeyRound, label: t('API') },
+    { to: '/developers', icon: KeyRound, label: t('API') },
     { to: '/settings', icon: Settings, label: t('Ajustes') },
   ]
 

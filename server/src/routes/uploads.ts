@@ -14,7 +14,7 @@ export function cleanMime(type: string | undefined, name: string) {
   return t && t !== 'application/octet-stream' && t.length <= 100 && /^[a-z0-9][\w.+-]*\/[\w.+-]+$/.test(t) ? t : guessMime(name)
 }
 
-function resolveTarget(req: Request, folderId: string | null) {
+export function resolveTarget(req: Request, folderId: string | null) {
   if (!folderId) return { ownerId: req.user!.id, folderId: null }
   const { folder } = loadFolder(req.user!, folderId, 'editor')
   if (folder.deleted_at) throw badRequest('Target folder is in the trash')

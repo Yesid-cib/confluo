@@ -7,6 +7,9 @@ export class ApiError extends Error {
   }
 }
 
+/** Server messages are English; Spanish speakers see them translated when a translation exists. */
+export const serverText = (message: string) => (getLang() === 'es' ? serverErrorsEs[message] ?? message : message)
+
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { 'x-confluo': '1' }
   if (body !== undefined) headers['content-type'] = 'application/json'
@@ -15,7 +18,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   if (!res.ok) {
     if (res.status === 401 && !url.startsWith('/auth') && !url.startsWith('/public')) window.dispatchEvent(new Event('confluo:unauthorized'))
     const message: string = data?.message ?? res.statusText
-    throw new ApiError(res.status, data?.code ?? 'ERROR', getLang() === 'es' ? serverErrorsEs[message] ?? message : message)
+    throw new ApiError(res.status, data?.code ?? 'ERROR', serverText(message))
   }
   return data as T
 }

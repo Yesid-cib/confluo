@@ -9,7 +9,7 @@ import { assertPublicEndpoint } from '../lib/netguard.js'
 import { HttpError, badRequest, h, notFound, optNum, safeName, str } from '../lib/http.js'
 import { getAccount, getAccounts, indexedUsage, syncQuota, toView, wipeLocalVolume } from '../services/accounts.js'
 import { getPolicy, savePolicy, storageSummary, ROUTING_MODES, FILE_KINDS, type RoutingMode, type RoutingRule } from '../services/routing.js'
-import { transferFile } from '../services/files.js'
+import { OPAQUE_NAME, transferFile } from '../services/files.js'
 import type { FileRow } from '../services/access.js'
 import { kindOf } from '../services/routing.js'
 
@@ -112,6 +112,8 @@ accountsRouter.post('/:id/import', h(async (req, res) => {
   let imported = 0
   for (const o of objects) {
     if (known.has(o.key)) continue
+    // Encrypted objects left behind by Confluo itself cannot be read without their key: skip them.
+    if (o.name.endsWith(`-${OPAQUE_NAME}`)) continue
     // Remote names are untrusted: strip path separators/control characters (zip-slip, spoofing).
     let name: string
     try { name = safeName(displayNameFromKey(o.name)) } catch { name = `importado-${newId().slice(0, 8)}` }

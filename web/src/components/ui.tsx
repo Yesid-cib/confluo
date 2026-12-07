@@ -34,6 +34,7 @@ export function FolderGlyph({ color, icon, size = 22 }: { color: string; icon?: 
 
 export const PROVIDERS: Record<Account['provider'] | 'shared', { name: string; icon: typeof Cloud; color: string }> = {
   gdrive: { name: 'Google Drive', icon: Cloud, color: '#1a73e8' },
+  gdrive_rc: { name: 'Google Drive', icon: Cloud, color: '#1a73e8' },
   s3: { name: 'S3', icon: Server, color: '#e47911' },
   webdav: { name: 'WebDAV', icon: Server, color: '#0d9488' },
   local: { name: 'Disco local', icon: HardDrive, color: '#6366f1' },

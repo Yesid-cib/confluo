@@ -2,7 +2,14 @@ export type Kind = 'image' | 'video' | 'audio' | 'document' | 'archive' | 'code'
 export type Role = 'owner' | 'editor' | 'viewer'
 
 export interface User { id: string; name: string; email: string; role: 'admin' | 'user' }
-export interface ServerInfo { registration: boolean; registrationMode?: 'open' | 'approval' | 'closed'; googleLogin: boolean; maxUploadBytes: number; version: string }
+export interface ServerInfo {
+  registration: boolean; registrationMode?: 'open' | 'approval' | 'closed'; googleLogin: boolean; maxUploadBytes: number; version: string
+  /** Google without a Google Cloud project (rclone is installed on the server). */
+  googleLocal?: boolean
+  /** This browser runs on the same device as the server (needed for googleLocal). */
+  onDevice?: boolean
+  maxGoogleAccounts?: number
+}
 
 export interface FileItem {
   id: string; name: string; mime: string; kind: Kind; size: number; sha256: string | null; folderId: string | null
@@ -16,7 +23,7 @@ export interface FolderItem {
 }
 export interface Crumb { id: string; name: string }
 export interface Account {
-  id: string; provider: 'local' | 's3' | 'webdav' | 'gdrive'; label: string; status: string; lastError: string | null
+  id: string; provider: 'local' | 's3' | 'webdav' | 'gdrive' | 'gdrive_rc'; label: string; status: string; lastError: string | null
   totalBytes: number | null; usedBytes: number; availableBytes: number | null; appBytes: number; fileCount: number
   readOnly: boolean; quotaSyncedAt: string | null; createdAt: string
 }
@@ -32,4 +39,17 @@ export interface Share {
 export interface Invite {
   id: string; email: string; targetType: 'file' | 'folder'; targetId: string; targetName: string; role: 'viewer' | 'editor'
   status: 'pending' | 'accepted' | 'declined'; createdAt: string; owner?: { name: string; email: string }
+}
+
+export const isGoogle = (a: Pick<Account, 'provider'>) => a.provider === 'gdrive' || a.provider === 'gdrive_rc'
+
+/** An entry of the user's own Google Drive, as "Pasar desde Google Drive" shows it. */
+export interface DriveItem {
+  id: string; name: string; mimeType: string; folder: boolean; size: number | null; modifiedTime: string | null
+  exportAs: { mime: string; ext: string } | null; importable: boolean
+}
+export interface ImportJob {
+  id: string; accountId: string; accountLabel: string; status: 'scanning' | 'running' | 'done' | 'cancelled' | 'failed'
+  folderId: string | null; deleteOriginal: boolean; total: number; done: number; imported: number; skipped: number; bytes: number
+  current: string | null; errors: { name: string; message: string }[]; keptOriginals: number; startedAt: string; finishedAt: string | null; error: string | null
 }

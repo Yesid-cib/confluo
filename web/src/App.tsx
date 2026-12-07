@@ -37,7 +37,7 @@ export function App() {
         <Route path="storage" element={<StoragePage />} />
         <Route path="duplicates" element={<DuplicatesPage />} />
         <Route path="activity" element={<ActivityPage />} />
-        <Route path="api" element={<ApiPage />} />
+        <Route path="developers" element={<ApiPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="login" element={<Navigate to="/" replace />} />
         <Route path="register" element={<Navigate to="/" replace />} />

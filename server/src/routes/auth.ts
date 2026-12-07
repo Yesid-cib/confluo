@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express'
+import { VERSION } from '../version.js'
 import { config } from '../config.js'
 import { all, logActivity, now, one, run, tx } from '../db.js'
 import { createSession, destroySession, parseCookies, requireUser, SESSION_COOKIE } from '../lib/auth.js'
@@ -8,13 +9,15 @@ import { getGoogleConfig, GOOGLE_SCOPES } from '../services/google-config.js'
 import { encryptJson } from '../lib/crypto.js'
 import { syncQuota } from '../services/accounts.js'
 import { RateLimiter } from '../lib/limit.js'
+import { rcloneAvailable } from '../lib/rclone.js'
+import { isLoopback } from './google-local.js'
 import { assertStrongPassword } from '../lib/passwords.js'
 import { newRecoveryCodes, newTotpSecret, otpauthUrl, verifyTotp } from '../lib/totp.js'
 
 export const authRouter = Router()
 
 const userCount = () => one<{ c: number }>('SELECT COUNT(*) c FROM users')!.c
-const registrationMode = () => (userCount() === 0 ? 'open' : config.registration)
+export const registrationMode = () => (userCount() === 0 ? 'open' : config.registration)
 
 /** Creates a user. The very first account becomes an active admin; in "approval" mode others wait. */
 export function createUser(name: string, email: string, passwordHash: string | null) {
@@ -33,7 +36,7 @@ authRouter.get('/me', (req, res) => {
   const mode = registrationMode()
   res.json({
     user: req.user ?? null,
-    server: { registration: mode !== 'closed', registrationMode: mode, googleLogin: !!getGoogleConfig(), maxUploadBytes: config.maxUploadBytes, version: '1.1.0' },
+    server: { registration: mode !== 'closed', registrationMode: mode, googleLogin: !!getGoogleConfig(), googleLocal: rcloneAvailable(), onDevice: isLoopback(req), maxGoogleAccounts: config.maxGoogleAccounts, maxUploadBytes: config.maxUploadBytes, version: VERSION },
   })
 })
 
@@ -275,10 +278,16 @@ oauthRouter.get('/google/callback', h(async (req, res) => {
 
   let userId: string = row.user_id
   let needMfa = false
+  // A Google identity belongs to at most one Confluo user: the one that linked it first.
+  const linkedTo = one<{ user_id: string }>(`SELECT user_id FROM accounts WHERE provider = 'gdrive' AND external_id = ? ORDER BY created_at LIMIT 1`, [info.sub])
+  if (row.flow === 'connect' && linkedTo && linkedTo.user_id !== row.user_id) return back('/storage', { error: 'google_in_use' })
   if (row.flow === 'login') {
-    const existing = one<any>('SELECT * FROM users WHERE email = ?', [info.email.toLowerCase()])
+    // Any Google account the user linked as storage also signs them in (it is "their" Google).
+    const existing = linkedTo
+      ? one<any>('SELECT * FROM users WHERE id = ?', [linkedTo.user_id])
+      : one<any>('SELECT * FROM users WHERE email = ?', [info.email.toLowerCase()])
     let user = existing
-    if (existing) {
+    if (existing && !linkedTo) {
       // Without email verification, a password account with this address may have been created by
       // someone else beforehand (with API keys, storage or shares of their own). Only merge when the
       // account has no password or this same Google identity was linked to it before.
@@ -298,7 +307,10 @@ oauthRouter.get('/google/callback', h(async (req, res) => {
 
   // Connect (or refresh) the Drive account when we got a refresh token with Drive scope.
   const existingAcc = one<any>(`SELECT id FROM accounts WHERE user_id = ? AND provider = 'gdrive' AND external_id = ?`, [userId, info.sub])
-  if (hasDrive && tokens.refresh_token) {
+  const googleCount = one<{ n: number }>(`SELECT COUNT(*) n FROM accounts WHERE user_id = ? AND provider IN ('gdrive','gdrive_rc')`, [userId])!.n
+  const atLimit = !existingAcc && googleCount >= config.maxGoogleAccounts
+  if (atLimit && row.flow === 'connect') return back('/storage', { error: 'google_limit' })
+  if (hasDrive && tokens.refresh_token && !atLimit) {
     const secret = encryptJson({ refreshToken: tokens.refresh_token, accessToken: tokens.access_token, expiresAt: Date.now() + tokens.expires_in * 1000, email: info.email })
     let accId = existingAcc?.id as string | undefined
     if (accId) run(`UPDATE accounts SET secret = ?, status = 'connected', last_error = NULL WHERE id = ?`, [secret, accId])
@@ -313,5 +325,5 @@ oauthRouter.get('/google/callback', h(async (req, res) => {
     return back('/storage', { error: 'drive_scope_missing' })
   }
   if (needMfa) return res.redirect('/login?mfa=1')
-  return res.redirect(row.flow === 'connect' ? '/storage?connected=gdrive' : '/')
+  return res.redirect(row.flow === 'connect' ? '/storage?connected=gdrive' : atLimit ? '/?notice=google_limit' : '/')
 }))

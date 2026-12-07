@@ -5,7 +5,10 @@ import { App } from './App'
 import { SessionProvider, ToastProvider } from './lib/app'
 import { I18nProvider } from './lib/i18n'
 import { UploadProvider } from './lib/uploads'
+import { installRipples } from './lib/effects'
 import './styles.css'
+
+installRipples()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

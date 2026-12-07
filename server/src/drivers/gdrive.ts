@@ -37,7 +37,55 @@ export async function exchangeRefreshToken(refreshToken: string) {
   return { accessToken: data.access_token, expiresAt: Date.now() + data.expires_in * 1000 }
 }
 
-export class GDriveDriver implements StorageDriver {
+/** A file or folder in the user's own Google Drive (outside Confluo's app folder). */
+export interface DriveItem {
+  id: string
+  name: string
+  mimeType: string
+  folder: boolean
+  /** Bytes for binary files; null for folders and native Google documents. */
+  size: number | null
+  modifiedTime: string | null
+  /** Native Google documents are converted to this format on import (null = cannot be imported). */
+  exportAs: { mime: string; ext: string } | null
+  importable: boolean
+}
+
+/** What "Pasar desde Google Drive" needs from a Google account, whichever way it is connected. */
+export interface DriveSource {
+  appFolderId(): Promise<string>
+  item(id: string): Promise<DriveItem>
+  browse(parent: string, pageToken?: string): Promise<{ items: DriveItem[]; nextPageToken: string | null }>
+  children(parent: string): Promise<DriveItem[]>
+  read(item: DriveItem): Promise<Readable>
+  trash(id: string): Promise<void>
+}
+
+const FOLDER_MIME = 'application/vnd.google-apps.folder'
+/** Native Google formats and the file type each one is converted to when it is brought into Confluo. */
+export const GOOGLE_EXPORTS: Record<string, { mime: string; ext: string }> = {
+  'application/vnd.google-apps.document': { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', ext: 'docx' },
+  'application/vnd.google-apps.spreadsheet': { mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ext: 'xlsx' },
+  'application/vnd.google-apps.presentation': { mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', ext: 'pptx' },
+  'application/vnd.google-apps.drawing': { mime: 'image/png', ext: 'png' },
+  'application/vnd.google-apps.script': { mime: 'application/vnd.google-apps.script+json', ext: 'json' },
+}
+const ITEM_FIELDS = 'id,name,mimeType,size,modifiedTime,trashed'
+export const DRIVE_ID = /^[\w-]{1,200}$/
+
+function toItem(f: any): DriveItem {
+  const folder = f.mimeType === FOLDER_MIME
+  const native = String(f.mimeType).startsWith('application/vnd.google-apps.')
+  const exportAs = native && !folder ? GOOGLE_EXPORTS[f.mimeType] ?? null : null
+  return {
+    id: f.id, name: String(f.name ?? ''), mimeType: f.mimeType, folder,
+    size: !native && f.size !== undefined ? Number(f.size) : null,
+    modifiedTime: f.modifiedTime ?? null, exportAs,
+    importable: folder || !native || !!exportAs,
+  }
+}
+
+export class GDriveDriver implements StorageDriver, DriveSource {
   constructor(private secret: GDriveSecret, private save: (s: GDriveSecret) => void) {}
 
   private async token() {
@@ -160,5 +208,68 @@ export class GDriveDriver implements StorageDriver {
   async test() {
     await this.quota()
     await this.folder()
+  }
+
+  /** Confluo's own folder holds encrypted objects: it is hidden from browsing and never imported. */
+  appFolderId() {
+    return this.folder()
+  }
+
+  async item(id: string): Promise<DriveItem & { parents: string[] }> {
+    if (!DRIVE_ID.test(id)) throw new Error('Invalid Google Drive id')
+    const res = await this.api(`${API}/files/${encodeURIComponent(id)}?fields=${ITEM_FIELDS},parents&supportsAllDrives=true`)
+    if (!res.ok) throw await googleError(res, 'file lookup')
+    const f = (await res.json()) as any
+    if (f.trashed) throw new Error('That item is in the Google Drive trash')
+    return { ...toItem(f), parents: f.parents ?? [] }
+  }
+
+  /** One page of a folder of the user's Drive ("root", "shared" = shared with me, or a folder id). */
+  async browse(parent: string, pageToken = ''): Promise<{ items: DriveItem[]; nextPageToken: string | null }> {
+    if (parent !== 'root' && parent !== 'shared' && !DRIVE_ID.test(parent)) throw new Error('Invalid Google Drive id')
+    if (pageToken && !/^[\w.~-]{1,500}$/.test(pageToken)) throw new Error('Invalid page token')
+    const hidden = await this.folder()
+    const q = parent === 'shared' ? 'sharedWithMe=true and trashed=false' : `'${parent}' in parents and trashed=false`
+    const url = `${API}/files?q=${encodeURIComponent(q)}&pageSize=200&orderBy=${encodeURIComponent('folder,name_natural')}` +
+      `&fields=${encodeURIComponent(`nextPageToken,files(${ITEM_FIELDS})`)}&includeItemsFromAllDrives=true&supportsAllDrives=true` +
+      (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '')
+    const res = await this.api(url)
+    if (!res.ok) throw await googleError(res, 'list')
+    const data = (await res.json()) as any
+    return {
+      items: (data.files ?? []).filter((f: any) => f.id !== hidden && f.mimeType !== 'application/vnd.google-apps.shortcut').map(toItem),
+      nextPageToken: data.nextPageToken ?? null,
+    }
+  }
+
+  /** Every entry of a folder (all pages). */
+  async children(parent: string) {
+    const out: DriveItem[] = []
+    let token = ''
+    do {
+      const page = await this.browse(parent, token)
+      out.push(...page.items)
+      token = page.nextPageToken ?? ''
+    } while (token)
+    return out
+  }
+
+  /** The bytes of a Drive file; native Google documents are exported (Google limits exports to 10 MB). */
+  async read(item: DriveItem): Promise<Readable> {
+    const url = item.exportAs
+      ? `${API}/files/${encodeURIComponent(item.id)}/export?mimeType=${encodeURIComponent(item.exportAs.mime)}`
+      : `${API}/files/${encodeURIComponent(item.id)}?alt=media&supportsAllDrives=true`
+    const res = await this.api(url)
+    if (!res.ok || !res.body) throw await googleError(res, item.exportAs ? 'export' : 'download')
+    return Readable.fromWeb(res.body as any)
+  }
+
+  /** Sends a file to the Google Drive trash (recoverable there for 30 days). */
+  async trash(id: string) {
+    if (!DRIVE_ID.test(id)) throw new Error('Invalid Google Drive id')
+    const res = await this.api(`${API}/files/${encodeURIComponent(id)}?supportsAllDrives=true`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trashed: true }),
+    })
+    if (!res.ok) throw await googleError(res, 'trash')
   }
 }

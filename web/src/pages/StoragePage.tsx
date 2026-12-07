@@ -1,11 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { AlertTriangle, ArrowDown, ArrowUp, Cloud, Download, HardDrive, Lock, MoreVertical, Plus, RefreshCw, Server, Trash2, Truck, Unlock } from 'lucide-react'
-import { api } from '../lib/api'
+import { AlertTriangle, ArrowDown, ArrowUp, Cloud, Download, FolderInput, HardDrive, Lock, MoreVertical, Plus, RefreshCw, Server, Trash2, Truck, Unlock } from 'lucide-react'
+import { api, type ApiError } from '../lib/api'
 import { bus, useAsync, useSession, useToast } from '../lib/app'
 import { ago, bytes, pct } from '../lib/format'
 import { useI18n } from '../lib/i18n'
-import type { Account, Kind, Summary } from '../lib/types'
+import { isGoogle, type Account, type Kind, type Summary } from '../lib/types'
+import { googleErrorText, googleOnDevice } from '../lib/google'
+import { DriveImport } from '../components/DriveImport'
 import { Bar, Empty, Field, Modal, PROVIDERS, ProviderIcon, Spinner, accountColor, kindColor } from '../components/ui'
 import { ConfirmDialog } from '../components/dialogs'
 
@@ -22,10 +24,12 @@ export function StoragePage() {
   const [busy, setBusy] = useState<string | null>(null)
   const [menu, setMenu] = useState<string | null>(null)
   const { server, user } = useSession()
+  const [importFor, setImportFor] = useState<string | null>(null)
+  const [gWait, setGWait] = useState<null | { url: string; cancel: () => void }>(null)
 
   useEffect(() => {
     if (params.get('connected')) { toast(t('Cuenta de Google Drive conectada')); setParams({}, { replace: true }) }
-    if (params.get('error')) { toast(t('No se pudo conectar: {e}', { e: params.get('error')! }), 'error'); setParams({}, { replace: true }) }
+    if (params.get('error')) { toast(googleErrorText(t, params.get('error')!, server?.maxGoogleAccounts), 'error'); setParams({}, { replace: true }) }
   }, [])
   useEffect(() => {
     if (!menu) return
@@ -43,6 +47,28 @@ export function StoragePage() {
   const list = accounts.data ?? []
   const kinds = Object.entries(s?.byKind ?? {}).sort((a, b) => b[1].bytes - a[1].bytes)
   const kindTotal = kinds.reduce((x, [, v]) => x + v.bytes, 0)
+  const google = list.filter(isGoogle)
+  const maxGoogle = server?.maxGoogleAccounts ?? 4
+  const googleFull = google.length >= maxGoogle
+  // Google can be linked through the administrator's own Google app (OAuth) or, with no Google Cloud
+  // project at all, through rclone on the device that runs Confluo.
+  const googleMode = server?.googleLogin ? 'oauth' : server?.googleLocal && server?.onDevice ? 'device' : null
+  const googleWhyNot = googleFull ? t('Ya tienes {n} cuentas de Google enlazadas, que es el máximo.', { n: maxGoogle })
+    : googleMode ? ''
+      : !server?.googleLocal ? t('Instala rclone en el equipo de Confluo para conectar Google sin Google Cloud: sudo dnf install rclone')
+        : t('Conecta Google desde el propio equipo donde corre Confluo')
+  const connectGoogle = async () => {
+    try {
+      const r = await googleOnDevice('connect', { onWaiting: (url, cancel) => setGWait({ url, cancel }) })
+      if (r.status === 'done') { toast(t('Cuenta de Google Drive conectada. Ya puedes cerrar la ventana de Google.')); bus.emit() }
+      else if (r.status === 'error') toast(googleErrorText(t, r.error ?? '', maxGoogle), 'error')
+    } catch (e) {
+      const err = e as ApiError
+      toast(err.code === 'GOOGLE_LIMIT' ? googleErrorText(t, 'google_limit', maxGoogle) : err.message, 'error')
+    } finally {
+      setGWait(null)
+    }
+  }
 
   return (
     <div className="page">
@@ -71,13 +97,23 @@ export function StoragePage() {
       <div className="section-head">
         <h2>{t('Cuentas conectadas')}</h2>
         <div className="inline">
-          <a className={`btn ${server?.googleLogin ? '' : 'disabled'}`} href={server?.googleLogin ? '/api/oauth/google/start?flow=connect' : undefined} title={server?.googleLogin ? '' : t('Un administrador debe configurar Google OAuth en Ajustes')}><Cloud size={16} /> Google Drive</a>
+          {google.length > 0 && <button className="btn btn-primary" onClick={() => setImportFor(google[0].id)}><FolderInput size={16} /> {t('Pasar desde Google Drive')}</button>}
+          {googleMode === 'oauth' && !googleFull
+            ? <a className="btn" href="/api/oauth/google/start?flow=connect"><Cloud size={16} /> Google Drive <small className="muted">{google.length}/{maxGoogle}</small></a>
+            : <button className="btn" disabled={!googleMode || googleFull || !!gWait} title={googleWhyNot} onClick={connectGoogle}><Cloud size={16} /> Google Drive <small className="muted">{google.length}/{maxGoogle}</small></button>}
           <button className="btn" onClick={() => setAdding('s3')}><Server size={16} /> S3</button>
           <button className="btn" onClick={() => setAdding('webdav')}><Server size={16} /> WebDAV</button>
           {user?.role === 'admin' && <button className="btn" onClick={() => setAdding('local')}><HardDrive size={16} /> {t('Disco local')}</button>}
         </div>
       </div>
 
+      {gWait && (
+        <div className="alert google-wait">
+          <Cloud size={16} /> <span className="grow">{t('Termina de iniciar sesión en la ventana de Google. Si no se abrió, ')}<a href={gWait.url} target="_blank" rel="noreferrer">{t('ábrela aquí')}</a>.</span>
+          <button className="btn btn-sm" onClick={gWait.cancel}>{t('Cancelar')}</button>
+        </div>
+      )}
+      {googleWhyNot && !googleFull && !list.length && <p className="muted small">{googleWhyNot}</p>}
       {!list.length && !accounts.loading && <Empty icon={<Plus size={40} />} title={t('Conecta tu primera cuenta')} hint={t('Necesitas al menos una cuenta de almacenamiento para subir archivos.')} />}
       <div className="accounts">
         {list.map((a) => (
@@ -93,6 +129,7 @@ export function StoragePage() {
                   <button className="icon-btn" onClick={(e) => { e.stopPropagation(); setMenu(menu === a.id ? null : a.id) }}><MoreVertical size={18} /></button>
                   {menu === a.id && (
                     <div className="menu right" onClick={(e) => e.stopPropagation()}>
+                      {isGoogle(a) && <button onClick={() => { setMenu(null); setImportFor(a.id) }}><FolderInput size={16} /> {t('Pasar desde Google Drive')}</button>}
                       <button onClick={() => { setMenu(null); act(a.id, () => api.post(`/accounts/${a.id}/sync`)) }}><RefreshCw size={16} /> {t('Actualizar cuota')}</button>
                       <button onClick={() => { setMenu(null); act(a.id, async () => { const r = await api.post<{ imported: number; missing: number }>(`/accounts/${a.id}/import`); toast(t('{n} archivos importados', { n: r.imported }) + (r.missing ? ` · ${t('{n} no encontrados en el proveedor', { n: r.missing })}` : '')) }) }}><Download size={16} /> {t('Importar archivos externos')}</button>
                       <button onClick={() => { setMenu(null); act(a.id, () => api.patch(`/accounts/${a.id}`, { readOnly: !a.readOnly })) }}>{a.readOnly ? <Unlock size={16} /> : <Lock size={16} />} {a.readOnly ? t('Permitir nuevas subidas') : t('No subir más aquí')}</button>
@@ -115,6 +152,7 @@ export function StoragePage() {
 
       {list.length > 0 && <RoutingCard accounts={list} />}
       {adding && <AddAccount kind={adding} onClose={() => setAdding(null)} />}
+      {importFor && <DriveImport accounts={google} accountId={importFor} onClose={() => setImportFor(null)} />}
       {dialog}
     </div>
   )

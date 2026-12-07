@@ -75,6 +75,13 @@ function meter(limit: number) {
   return { stream: t, result: () => ({ bytes, sha256: hash.digest('hex') }) }
 }
 
+/**
+ * What providers see of an encrypted file: a random object name and a generic type. The real name,
+ * type and content stay on this server; only the (padded-to-64-KiB-records) size is visible.
+ */
+export const OPAQUE_NAME = 'confluo.bin'
+export const OPAQUE_MIME = 'application/octet-stream'
+
 export interface StoreInput {
   ownerId: string
   actorId: string
@@ -124,7 +131,8 @@ export async function storeFile(input: StoreInput): Promise<FileRow> {
       metered.on('error', (e) => body.destroy(e))
     }
     const { key } = await driverFor(account).upload({
-      stream: body, name, mime, size: input.sizeHint === null ? null : fileKey ? encryptedSize(input.sizeHint) : input.sizeHint,
+      stream: body, name: fileKey ? OPAQUE_NAME : name, mime: fileKey ? OPAQUE_MIME : mime,
+      size: input.sizeHint === null ? null : fileKey ? encryptedSize(input.sizeHint) : input.sizeHint,
     })
     const { bytes, sha256 } = m.result()
     if (input.sizeHint !== null && bytes !== input.sizeHint) {
@@ -248,7 +256,9 @@ export async function transferFile(file: FileRow, target: AccountRow) {
   }
   const stream = await driverFor(source).download(file.object_key)
   // Raw copy: an encrypted object stays encrypted with the same key.
-  const { key } = await driverFor(target).upload({ stream, name: file.name, mime: file.mime, size: file.enc ? encryptedSize(file.size) : file.size })
+  const { key } = await driverFor(target).upload({
+    stream, name: file.enc ? OPAQUE_NAME : file.name, mime: file.enc ? OPAQUE_MIME : file.mime, size: file.enc ? encryptedSize(file.size) : file.size,
+  })
   run('UPDATE files SET account_id = ?, object_key = ?, updated_at = ? WHERE id = ?', [target.id, key, now(), file.id])
   adjustUsage(target.id, file.size)
   adjustUsage(source.id, -file.size)

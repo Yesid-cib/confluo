@@ -45,6 +45,7 @@ export function ActivityPage() {
       'account.disconnect': t('Desconectaste {label}', { label: m.label }),
       'account.import': t('Importaste {n} archivos externos', { n: m.imported }),
       'account.evacuate': t('Moviste {n} archivos fuera de una cuenta', { n: m.moved }),
+      'drive.import': t('Pasaste {n} archivos desde Google Drive', { n: m.imported }),
       'auth.login': t('Iniciaste sesión'),
       'auth.register': t('Creaste tu cuenta'),
       'auth.password_changed': t('Cambiaste tu contraseña'),

@@ -61,6 +61,8 @@ export const config = {
   quotaStaleMs: 5 * 60_000,
   /** Encrypt file contents before they reach any provider (Google Drive, S3, WebDAV, local disk). */
   encryptFiles: bool(process.env.ENCRYPT_FILES, true),
+  /** How many Google accounts one user may link (each adds its free space to the shared pool). */
+  maxGoogleAccounts: Math.max(1, Math.min(20, num(process.env.MAX_GOOGLE_ACCOUNTS, 4))),
 }
 fs.mkdirSync(config.volumesDir, { recursive: true, mode: 0o700 })
 fs.chmodSync(config.volumesDir, 0o700)

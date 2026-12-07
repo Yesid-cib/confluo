@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { VERSION } from '../version.js'
 import os from 'node:os'
 import path from 'node:path'
 import { Router } from 'express'
@@ -127,7 +128,7 @@ adminRouter.delete('/users/:id', h(async (req, res) => {
 
 adminRouter.get('/system', (_req, res) => {
   res.json({
-    version: '1.1.0', node: process.version, platform: `${os.type()} ${os.release()}`, uptimeSeconds: Math.round(process.uptime()),
+    version: VERSION, node: process.version, platform: `${os.type()} ${os.release()}`, uptimeSeconds: Math.round(process.uptime()),
     dbBytes: fs.existsSync(config.dbFile) ? fs.statSync(config.dbFile).size : 0, dataDir: config.dataDir, maxUploadBytes: config.maxUploadBytes,
     registration: config.registration, encryptFiles: config.encryptFiles, localRoots: config.localRoots,
     counts: one('SELECT (SELECT COUNT(*) FROM users) users, (SELECT COUNT(*) FROM files) files, (SELECT COUNT(*) FROM accounts) accounts'),

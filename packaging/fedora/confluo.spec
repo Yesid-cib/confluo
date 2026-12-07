@@ -19,6 +19,7 @@ AutoReqProv:    no
 Requires:       glibc
 Requires:       bash
 Requires(pre):  shadow-utils
+Recommends:     rclone
 Recommends:     xdg-utils
 Recommends:     curl
 Suggests:       libnotify
@@ -96,5 +97,11 @@ exit 0
 %dir %attr(0700,confluo,confluo) /var/lib/confluo
 
 %changelog
+* Mon Dec 07 2026 Confluo <confluo@localhost> - 1.2.0-1
+- Google Drive sin proyecto de Google Cloud (a través de rclone), hasta 4 cuentas de Google.
+- "Pasar desde Google Drive": copia o mueve archivos y carpetas a Confluo.
+- Los proveedores solo ven nombres aleatorios de los archivos cifrados.
+- Aspecto nuevo más minimalista, con efectos en los botones y un modo oscuro revisado.
+
 * Sun Dec 06 2026 Confluo <confluo@localhost> - 1.1.0-1
 - Primer paquete para Fedora: aplicación de escritorio y servicio systemd.
