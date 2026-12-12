@@ -3,6 +3,7 @@ import { config } from '../config.js'
 import { now, one, run } from '../db.js'
 import { HttpError, forbidden } from './http.js'
 import { newId, randomToken, sha256 } from './crypto.js'
+import { localOwnerId } from './local.js'
 
 export interface AuthUser { id: string; name: string; email: string; role: 'admin' | 'user' }
 export interface ApiKeyInfo { id: string; scopes: string[] }
@@ -56,6 +57,9 @@ function userFromSession(req: Request): { user: AuthUser; sid: string; authAt: n
     [sha256(token)],
   )
   if (!row || Date.parse(row.expires_at) < Date.now()) return null
+  // Local mode: only the owner of this computer is ever signed in (sessions of other accounts, left
+  // from when this installation was used with accounts, do not count).
+  if (config.localMode && row.id !== localOwnerId()) return null
   if (Date.now() - Date.parse(row.created_at) > config.sessionMaxDays * 86400_000) {
     run('DELETE FROM sessions WHERE id = ?', [row.sid])
     return null
@@ -80,11 +84,12 @@ export function loadUser(req: Request, _res: Response, next: NextFunction) {
  * "Sudo mode": actions that would let someone who got hold of a signed-in browser keep or widen
  * their access (API keys, two-factor setup, linking a Google account, administration, backups) need
  * the person to have signed in, or re-confirmed with their password, a code or Google, in the last
- * few minutes.
+ * few minutes. In local mode there is no password to confirm and nobody else can be signed in: the
+ * session comes from the one-time key that only this computer's user can read (lib/local.ts).
  */
 export const RECENT_AUTH_MS = 15 * 60_000
-export const hasRecentAuth = (req: Request) =>
-  !!req.sessionId && req.authAt !== undefined && Number.isFinite(req.authAt) && Date.now() - req.authAt < RECENT_AUTH_MS
+export const hasRecentAuth = (req: Request) => !!req.sessionId && (config.localMode
+  || (req.authAt !== undefined && Number.isFinite(req.authAt) && Date.now() - req.authAt < RECENT_AUTH_MS))
 
 export function requireRecentAuth(req: Request, _res: Response, next: NextFunction) {
   if (!req.user) return next(new HttpError(401, 'UNAUTHENTICATED', 'Sign in required'))
@@ -126,7 +131,9 @@ export function requireApiKey(scope: string) {
     const row = one<any>(
       `SELECT k.*, u.name, u.email, u.role FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = ? AND u.status = 'active'`, [sha256(key)],
     )
-    if (!row || row.revoked_at || (row.expires_at && Date.parse(row.expires_at) < Date.now())) {
+    // Local mode: like sessions, only the keys of this computer's owner count.
+    if (!row || row.revoked_at || (row.expires_at && Date.parse(row.expires_at) < Date.now())
+      || (config.localMode && row.user_id !== localOwnerId())) {
       return next(new HttpError(401, 'API_KEY_INVALID', 'Invalid, expired or revoked API key'))
     }
     const scopes: string[] = JSON.parse(row.scopes)

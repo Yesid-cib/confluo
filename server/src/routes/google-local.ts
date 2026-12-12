@@ -18,7 +18,7 @@ import { googleIdentity } from '../drivers/rdrive.js'
 import { GOOGLE_PROVIDERS } from '../drivers/types.js'
 import { syncQuota } from '../services/accounts.js'
 import type { AccountRow } from '../drivers/index.js'
-import { beginSession, createUser, registrationMode, tooMany } from './auth.js'
+import { beginSession, createUser, localModeError, registrationMode, tooMany } from './auth.js'
 
 export const googleLocalRouter = Router()
 
@@ -37,8 +37,10 @@ googleLocalRouter.post('/start', h(async (req, res) => {
   if (!isLoopback(req)) throw new HttpError(403, 'GOOGLE_LOCAL_ONLY', 'Google sign-in without Google Cloud only works on the device that runs Confluo')
   if (limiter.blocked(clientKey(req.ip))) throw tooMany()
   limiter.hit(clientKey(req.ip))
-  if (!rcloneAvailable()) throw new HttpError(400, 'RCLONE_MISSING', 'Install rclone on this device first (https://rclone.org/install/)')
   const flow = req.body?.flow === 'connect' ? 'connect' : req.body?.flow === 'reauth' ? 'reauth' : 'login'
+  // Local mode: Google only connects storage; it is never a way in.
+  if (flow === 'login' && config.localMode) throw localModeError()
+  if (!rcloneAvailable()) throw new HttpError(400, 'RCLONE_MISSING', 'Install rclone on this device first (https://rclone.org/install/)')
   if (flow !== 'login' && !req.user) throw new HttpError(401, 'UNAUTHENTICATED', 'Sign in required')
   if (flow === 'connect') {
     // A linked Google account also signs in to this Confluo account: linking one is a sensitive action.

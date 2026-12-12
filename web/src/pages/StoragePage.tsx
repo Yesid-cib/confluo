@@ -119,7 +119,7 @@ export function StoragePage() {
 
       {gWait && (
         <div className="alert google-wait">
-          <Cloud size={16} /> <span className="grow">{t('Termina de iniciar sesión en la ventana de Google. Si no se abrió, ')}<a href={gWait.url} target="_blank" rel="noreferrer">{t('ábrela aquí')}</a>.</span>
+          <Cloud size={16} /> <span className="grow">{t('Da permiso a la conexión en la ventana de Google. Si no se abrió, ')}<a href={gWait.url} target="_blank" rel="noreferrer">{t('ábrela aquí')}</a>.</span>
           <button className="btn btn-sm" onClick={gWait.cancel}>{t('Cancelar')}</button>
         </div>
       )}

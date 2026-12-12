@@ -1,3 +1,5 @@
+// First of all: take the launcher's one-time key out of the address bar (local mode).
+import './lib/launch'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'

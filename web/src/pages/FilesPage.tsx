@@ -1,10 +1,10 @@
 import { useMemo } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ChevronRight, Clock, FolderOpen, Search, Star, Trash2 } from 'lucide-react'
+import { ChevronRight, Clock, Cloud, Database, FolderOpen, Search, Star, Trash2 } from 'lucide-react'
 import { api, qs } from '../lib/api'
 import { bus, useAsync, useToast } from '../lib/app'
 import { useI18n } from '../lib/i18n'
-import type { Crumb, FileItem, FolderItem, Role } from '../lib/types'
+import type { Account, Crumb, FileItem, FolderItem, Role } from '../lib/types'
 import { FileBrowser, type Mode } from '../components/FileBrowser'
 import { Empty } from '../components/ui'
 import { useState } from 'react'
@@ -28,10 +28,17 @@ export function FilesPage({ mode }: { mode: Exclude<Mode, 'shared'> }) {
     }
     return api.get(`/files?view=${mode}`)
   }, [mode, folderId, search])
+  // Unidad vacía y sin almacenamiento: el primer paso es conectar uno (Google Drive es solo una conexión).
+  const atRoot = mode === 'drive' && !folderId
+  const accounts = useAsync<Account[] | null>(() => (atRoot ? api.get('/accounts') : Promise.resolve(null)), [atRoot])
+  const noStorage = atRoot && accounts.data?.length === 0
 
   const title = useMemo(() => ({ drive: t('Mi unidad'), recent: t('Recientes'), starred: t('Destacados'), trash: t('Papelera'), search: t('Resultados de búsqueda') }[mode]), [mode, t])
   const empty = {
-    drive: <Empty icon={<FolderOpen size={40} />} title={folderId ? t('Esta carpeta está vacía') : t('Tu unidad está vacía')} hint={t('Arrastra archivos aquí o usa el botón Subir.')} />,
+    drive: noStorage
+      ? <Empty icon={<Cloud size={40} />} title={t('Conecta dónde guardar tus archivos')} hint={t('En Almacenamiento, pulsa Google Drive y da permiso en la ventana de Google. Es solo una conexión para guardar y pasar archivos: no inicias sesión con Google.')}
+          action={<Link className="btn btn-primary" to="/storage"><Database size={16} /> {t('Ir a Almacenamiento')}</Link>} />
+      : <Empty icon={<FolderOpen size={40} />} title={folderId ? t('Esta carpeta está vacía') : t('Tu unidad está vacía')} hint={t('Arrastra archivos aquí o usa el botón Subir.')} />,
     recent: <Empty icon={<Clock size={40} />} title={t('Nada reciente')} hint={t('Los archivos que subas o abras aparecerán aquí.')} />,
     starred: <Empty icon={<Star size={40} />} title={t('Sin destacados')} hint={t('Destaca archivos y carpetas para encontrarlos rápido.')} />,
     trash: <Empty icon={<Trash2 size={40} />} title={t('La papelera está vacía')} hint={t('Los elementos eliminados se pueden restaurar desde aquí.')} />,

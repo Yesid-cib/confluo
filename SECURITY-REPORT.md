@@ -1,6 +1,6 @@
 # Informe de seguridad — Confluo
 
-**Fecha:** 6–12 de diciembre de 2026 (cinco rondas y los paquetes de Linux) · **Alcance:** servidor (`server/`), interfaz web (`web/`), dependencias y paquetes de Linux (`packaging/`).
+**Fecha:** 6–12 de diciembre de 2026 (cinco rondas, los paquetes de Linux y el modo sin inicio de sesión) · **Alcance:** servidor (`server/`), interfaz web (`web/`), dependencias y paquetes de Linux (`packaging/`).
 **Método:** revisión manual del código y pruebas de ataque automatizadas.
 
 Cada vulnerabilidad se reprodujo **antes** de corregirla con un test que intenta el ataque (`server/test/security.test.ts`). El test solo pasa si el ataque queda bloqueado.
@@ -12,6 +12,7 @@ Cada vulnerabilidad se reprodujo **antes** de corregirla con un test que intenta
 | Ronda 3 (`security3.test.ts`, capas nuevas) | — | **10 / 10** |
 | Ronda 4 (`google-local.test.ts`, Google sin Google Cloud) | — | **12 / 12** |
 | Ronda 5 (`security5.test.ts`, versión 1.2.1) | 4 ataques repetidos contra la 1.2.0 publicada: **los 4 funcionaban** | **27 / 27**; los 4 ataques, bloqueados |
+| Modo sin inicio de sesión (`local.test.ts`, versión 1.3.0) | — | **11 / 11** |
 | Pruebas funcionales (`api.test.ts`) | 18 / 18 | 18 / 18 (sin regresiones) |
 | `npm audit` | 3 avisos (moderados) | **0 vulnerabilidades** |
 | Errores en consola del navegador (con la nueva CSP) | — | 0 |
@@ -148,33 +149,51 @@ Riesgos que quedan tras la ronda 5:
 - **Proxy inverso en el mismo equipo** (nginx, Caddy…): debe enviar `X-Forwarded-For` (lo hacen por defecto, salvo nginx sin configurar). Sin esa cabecera, Confluo no distingue sus peticiones de las del propio equipo. Como red de seguridad, las peticiones HTTP/1.0, que es lo que nginx usa por defecto hacia el backend, nunca cuentan como locales.
 - **Los nombres de la red local** que no sean una IP, el nombre del equipo ni `PUBLIC_URL` (por ejemplo `nas.lan`) hay que añadirlos a `ALLOWED_HOSTS`; si no, Confluo responde 421 y explica cómo hacerlo.
 
-## Paquetes de Linux (versión 1.2.1)
+## Paquetes de Linux (desde la versión 1.2.1)
 
 Los paquetes para Fedora, Ubuntu/Debian y Arch llevan dos programas de terceros además de Confluo. Así se comprueba de dónde viene cada pieza:
 
 | Pieza | Origen | Comprobación |
 |---|---|---|
 | Node.js 22.23.5 | Binario oficial de nodejs.org | SHA-256 contra el `SHASUMS256.txt` de nodejs.org antes de empaquetarlo. Va sin modificar. |
-| rclone 1.76.1 | Compilado desde su código con Go | Cada módulo se verifica con **sum.golang.org**, el registro público de sumas de Go. Binario estático (`CGO_ENABLED=0`, `-trimpath`). Sin Go, se usa el binario oficial de rclone.org, comprobado con su `SHA256SUMS`. |
-| Confluo | Este repositorio | Construcción **reproducible**: dos construcciones seguidas dieron el mismo SHA-256 en los seis archivos publicados. Cualquiera puede reconstruirlos y compararlos con `SHA256SUMS`. |
+| rclone 1.76.1 | Compilado desde su código con Go | Cada módulo se verifica con **sum.golang.org**, el registro público de sumas de Go. Binario estático (`CGO_ENABLED=0`, `-trimpath`) y siempre con Go 1.26.0: compilado dos veces desde cero, con la caché vacía, dio el mismo binario byte a byte. Sin Go, se usa el binario oficial de rclone.org, comprobado con su `SHA256SUMS`. |
+| Confluo | Este repositorio | Construcción **reproducible**: dos construcciones seguidas dan el mismo SHA-256 en los seis archivos publicados, y el .rpm ya no guarda el nombre del equipo que lo construye. En cada versión, GitHub Actions lo reconstruye todo desde cero en sus equipos y comprueba que el .tar.gz coincide con la suma del PKGBUILD del repositorio. Cualquiera puede reconstruirlos y compararlos con `SHA256SUMS`. |
 
 rclone va incluido porque algunas distribuciones traen uno demasiado antiguo (Ubuntu 22.04: 1.53). Así Google Drive funciona igual en todas y no depende de cada distribución. `RCLONE_BIN` permite usar otro.
 
 Cómo queda instalado:
 - El servicio corre como el usuario de sistema `confluo`, sin shell ni privilegios, dentro del aislamiento de systemd (`ProtectSystem=strict`, sin capacidades, `NoNewPrivileges`, filtro de llamadas al sistema…). Solo puede escribir en `/var/lib/confluo`.
 - `/etc/confluo` (700) y `confluo.env` (600) solo los lee root, porque pueden contener secretos. La base de datos, las claves y el código de configuración se crean con permisos 600 (`UMask=0077`).
-- El modo escritorio solo escucha en `127.0.0.1`. Desinstalar nunca borra los datos.
+- El modo escritorio solo escucha en `127.0.0.1` y, desde la 1.3.0, se abre sin contraseña solo para tu usuario (ver la sección siguiente). Desinstalar nunca borra los datos.
 
-**Pruebas de los paquetes** (`packaging/test/run.sh`). Cada paquete se instala en un contenedor limpio y sin red de Fedora 43 y 45, Ubuntu 22.04, 24.04 y 26.04, Debian 12 y 13 y Arch Linux, más el portable en Debian 12. En cada uno se hacen entre 52 y 53 comprobaciones, con **0 fallos**:
+**Pruebas de los paquetes** (`packaging/test/run.sh`). Cada paquete se instala en un contenedor limpio y sin red de Fedora 43 y 45, Ubuntu 22.04, 24.04 y 26.04, Debian 12 y 13 y Arch Linux, más el portable en Debian 12. En la 1.3.0 se hacen entre 75 y 76 comprobaciones en cada uno, con **0 fallos**:
 - integridad de lo instalado (`rpm -V`, `dpkg --verify`, `pacman -Qkk`) y permisos;
 - que el servicio no corra como root;
+- que el modo escritorio se abra sin contraseña con la clave de un solo uso, y que otro usuario del equipo (root, en la prueba) no pueda usarla;
 - que el archivo subido quede cifrado en el disco y se descargue intacto;
-- «Continuar con Google» con el rclone incluido;
+- «Continuar con Google» en el servicio y conectar Google Drive en el escritorio, con el rclone incluido;
 - reinstalación y desinstalación, conservando los datos.
 
 En Ubuntu 24.04 también se probó la instalación con `apt` y se pasó **lintian**, el revisor de paquetes de Debian: 0 errores y 0 avisos. Hay excepciones documentadas en el paquete: el programa va en `/opt`, Node.js y rclone van sin modificar y la configuración tiene permisos estrictos. `systemd-analyze verify` no da avisos.
 
 Estas pruebas encontraron un fallo: `confluo version` no mostraba nada 1 de cada 200 veces. Una tubería con `head` cortaba a rclone y `pipefail` cerraba el lanzador en silencio. Se corrigió sin tuberías, y la prueba ahora lo repite 300 veces.
+
+## Modo sin inicio de sesión (versión 1.3.0)
+
+En el modo escritorio, Confluo ya no pide usuario ni contraseña, y Google no sirve para entrar: solo se **conecta** como almacenamiento. Para que no haga falta contraseña sin abrirle la puerta a nadie más, la entrada se apoya en el propio sistema operativo. El lanzador (`confluo` o el menú de aplicaciones) abre el navegador con una clave de un solo uso, y el servidor la cambia por una sesión normal (`POST /api/auth/local`).
+
+| Quién intenta entrar | Qué lo impide | Prueba |
+|---|---|---|
+| Otro dispositivo de la red | El modo solo se activa si Confluo escucha en `127.0.0.1`, `::1` o `localhost`; con otro `HOST` se ignora con un aviso y vuelve a pedir cuentas. La clave solo se acepta por una conexión del propio equipo, con un nombre de loopback y sin cabeceras de proxy (`X-Forwarded-For`, `Forwarded`…). | L1, L5 |
+| Otro usuario del mismo equipo | La clave está en `.local-key`, con permisos 600 dentro de una carpeta 700: solo tu usuario la puede leer. En Linux, además, el servidor busca en `/proc/net/tcp` de qué usuario es la conexión y rechaza la de cualquier otro, aunque haya visto la clave (por ejemplo, en la lista de procesos mientras se abre el navegador). | L2, L10 y en los paquetes: root no puede entrar con la clave de otro usuario |
+| Una web maliciosa abierta en tu navegador | Lo mismo que antes: cabecera anti-CSRF `X-Confluo` obligatoria, lista de nombres propios (DNS rebinding) y CSP estricta. Ninguna web puede leer el archivo de la clave ni la dirección de otra pestaña. | L5 |
+| Alguien con una clave vieja | 32 bytes aleatorios, comparados en tiempo constante. Se gasta al usarla y cambia en cada arranque. Los intentos fallidos se limitan a 20 cada 10 minutos por usuario del sistema, así que otro usuario del equipo no puede gastarlos para bloquearte. La web la borra de la barra de direcciones nada más cargar, y si queda en el historial del navegador ya no sirve. | L6, L11 |
+| Cuentas antiguas en la misma base de datos | Solo vale la sesión del dueño: la cuenta de administrador más antigua (si no hay ninguna activa, la más antigua pasa a serlo). Las sesiones y las claves de API de las demás cuentas se ignoran. | L8, L9 |
+| Entrar con contraseña o con Google | Desactivado: registrarse, iniciar sesión, la verificación en dos pasos y «Continuar con Google» responden 403 `LOCAL_MODE`. | L3, L4 |
+
+Sin contraseña no hay nada que confirmar, así que el modo local no pide «Confirma que eres tú». Quien pudiera saltarse esa pregunta ya está dentro de tu usuario del equipo y podría abrir Confluo desde el menú. No cambia nada más: los archivos se cifran (AES-256-GCM) antes de salir hacia Google, Google solo se conecta desde el propio equipo y por HTTPS, y su token se guarda cifrado. El modo servidor para la red (`confluo.service` o `HOST=0.0.0.0`) sigue con cuentas, contraseñas, aprobación de cuentas nuevas y verificación en dos pasos.
+
+Las pruebas de los paquetes lo comprueban en cada distribución: la clave tiene permisos 600 y es del usuario, `confluo open` la entrega, root no puede usarla y el usuario entra una sola vez con ella, sin contraseña.
 
 ## Controles verificados (ya eran correctos)
 
@@ -197,12 +216,13 @@ Estas pruebas encontraron un fallo: `confluo version` no mostraba nada 1 de cada
 7. **Los administradores** pueden apuntar cuentas a la red interna (por ejemplo, un MinIO local) a propósito.
 8. **Despliega siempre detrás de HTTPS** (`PUBLIC_URL=https://…`) para activar cookies `Secure` y HSTS.
 9. **Primer arranque:** crea la cuenta de administrador nada más instalar. El código de configuración solo aparece en el registro del servidor y en `DATA_DIR/.setup-code`; no lo compartas.
-10. **Los paquetes no llevan firma OpenPGP.** Su integridad se apoya en el HTTPS de GitHub y en `SHA256SUMS`, así que compruébalos con `sha256sum -c SHA256SUMS --ignore-missing`. Quien controlara la cuenta de GitHub podría cambiar a la vez los paquetes y las sumas. Como la construcción es reproducible, se puede verificar reconstruyéndolos desde el código.
+10. **Los paquetes no llevan firma OpenPGP.** Su integridad se apoya en el HTTPS de GitHub y en `SHA256SUMS`, así que compruébalos con `sha256sum -c SHA256SUMS --ignore-missing`. Quien controlara la cuenta de GitHub podría cambiar a la vez los paquetes y las sumas. Como la construcción es reproducible, se puede verificar reconstruyéndolos desde el código. Desde la 1.3.0, el workflow que los publica añade a cada archivo una atestación de procedencia de GitHub: `gh attestation verify archivo --repo Yesid-cib/confluo` comprueba que salió de ese workflow y de qué commit, aunque no si ese commit es de fiar.
+11. **Modo sin inicio de sesión:** quien use tu usuario del equipo (o root) puede abrir Confluo, igual que puede abrir tus demás archivos. Bloquea la sesión del equipo cuando no estés y activa el cifrado de disco. La comprobación del usuario de cada conexión solo existe en Linux: en macOS y Windows (con `LOCAL_MODE=1`) protegen la clave y sus permisos.
 
 ## Cómo repetir la prueba
 
 ```bash
-npm test          # 97 pruebas: 18 funcionales, 67 de seguridad y 12 de Google Drive (5 de ellas de seguridad)
+npm test          # 108 pruebas: 18 funcionales, 67 de seguridad, 12 de Google Drive (5 de ellas de seguridad) y 11 del modo sin inicio de sesión
 npm audit         # 0 vulnerabilidades
 packaging/build.sh && packaging/arch/build-in-container.sh && packaging/test/run.sh   # paquetes de Linux
 ```

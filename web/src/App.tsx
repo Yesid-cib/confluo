@@ -2,6 +2,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useSession } from './lib/app'
 import { Layout } from './components/Layout'
 import { AuthPage } from './pages/AuthPage'
+import { LocalPage } from './pages/LocalPage'
 import { FilesPage } from './pages/FilesPage'
 import { SharedPage } from './pages/SharedPage'
 import { StoragePage } from './pages/StoragePage'
@@ -13,10 +14,12 @@ import { PublicPage } from './pages/PublicPage'
 import { ReauthGate } from './components/Reauth'
 
 export function App() {
-  const { user, loading } = useSession()
+  const { user, server, loading } = useSession()
   const loc = useLocation()
   if (loc.pathname.startsWith('/s/')) return <Routes><Route path="/s/:token" element={<PublicPage />} /></Routes>
   if (loading) return <div className="boot"><span className="spinner" /></div>
+  // On this computer (local mode) there is no sign-in: the app opens with the launcher's key.
+  if (!user && server?.local) return <LocalPage />
   if (!user) {
     return (
       <Routes>

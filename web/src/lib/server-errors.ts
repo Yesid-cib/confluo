@@ -61,4 +61,6 @@ export const serverErrorsEs: Record<string, string> = {
   "More than 5000 files: import fewer folders at once": "Más de 5000 archivos: importa menos carpetas a la vez",
   "That item is in the Google Drive trash": "Ese elemento está en la papelera de Google Drive",
   "items must be a list of Google Drive ids": "La lista de elementos no es válida",
+  "Confluo opens without signing in on this computer: open it from the applications menu": "Confluo se abre sin iniciar sesión en este equipo: ábrelo desde el menú de aplicaciones",
+  "Open Confluo from the applications menu of this computer": "Abre Confluo desde el menú de aplicaciones de este equipo",
 }

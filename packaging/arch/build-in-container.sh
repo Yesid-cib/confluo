@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # Construye el paquete de Arch Linux con el makepkg oficial dentro de un contenedor archlinux:base-devel,
 # para poder hacerlo desde Fedora o Ubuntu. Antes ejecuta packaging/build.sh (crea dist/PKGBUILD y el .tar.gz).
-# Uso: packaging/arch/build-in-container.sh
+# Uso: packaging/arch/build-in-container.sh      (CONTAINER_ENGINE=docker para elegir el motor; otra imagen:
+#      ARCH_IMAGE=..., u otro registro para la oficial: REGISTRY=mirror.gcr.io/library)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 VERSION="$(node -p "require('$ROOT/package.json').version")"
-ENGINE="$(command -v podman || command -v docker || true)"
+ENGINE="${CONTAINER_ENGINE:-$(command -v podman || command -v docker || true)}"
 [ -n "$ENGINE" ] || { echo "Necesitas podman o docker." >&2; exit 1; }
-IMAGE="${ARCH_IMAGE:-docker.io/library/archlinux:base-devel}"
+REGISTRY="${REGISTRY:-docker.io/library}"
+IMAGE="${ARCH_IMAGE:-$REGISTRY/archlinux:base-devel}"
 TGZ="confluo-$VERSION-linux-x64.tar.gz"
 for f in PKGBUILD confluo.install "$TGZ"; do
   [ -f "$ROOT/dist/$f" ] || { echo "Falta dist/$f: ejecuta antes packaging/build.sh" >&2; exit 1; }
 done
+[ -n "${ARCH_IMAGE:-}" ] || REGISTRY="$REGISTRY" CONTAINER_ENGINE="$ENGINE" "$ROOT/packaging/pull-images.sh" archlinux:base-devel
 
 # La misma fecha fija que packaging/build.sh: la de la versión en el changelog de confluo.spec.
 if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then

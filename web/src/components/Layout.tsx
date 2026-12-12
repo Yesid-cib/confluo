@@ -20,7 +20,7 @@ export function Logo({ size = 30 }: { size?: number }) {
 
 export function Layout() {
   const { t, lang, setLang } = useI18n()
-  const { user, logout } = useSession()
+  const { user, server, logout } = useSession()
   const { theme, toggle } = useTheme()
   const [open, setOpen] = useState(false)
   const loc = useLocation()
@@ -66,11 +66,14 @@ export function Layout() {
           <div className="top-actions">
             <button className="icon-btn lang-btn" onClick={() => setLang(lang === 'es' ? 'en' : 'es')} title={t('Idioma')}><Languages size={18} /><span className="lang-tag">{lang.toUpperCase()}</span></button>
             <button className="icon-btn" onClick={toggle} title={t('Tema')}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
-            <div className="user-chip" title={user?.email}>
-              <span className="avatar">{user?.name?.[0]?.toUpperCase()}</span>
-              <span className="hide-mobile">{user?.name}</span>
-              <button className="icon-btn" onClick={logout} title={t('Cerrar sesión')}><LogOut size={16} /></button>
-            </div>
+            {/* On this computer (local mode) nobody signs in or out. */}
+            {!server?.local && (
+              <div className="user-chip" title={user?.email}>
+                <span className="avatar">{user?.name?.[0]?.toUpperCase()}</span>
+                <span className="hide-mobile">{user?.name}</span>
+                <button className="icon-btn" onClick={logout} title={t('Cerrar sesión')}><LogOut size={16} /></button>
+              </div>
+            )}
           </div>
         </header>
         <main className="content"><Outlet /></main>

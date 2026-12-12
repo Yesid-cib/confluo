@@ -271,6 +271,7 @@ button.chip:hover { border-color: var(--border-strong); }
 .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 8px; padding: 72px 20px; color: var(--text); }
 .empty-icon { width: 80px; height: 80px; border-radius: 22px; display: grid; place-items: center; background: var(--panel-2); color: var(--muted); margin-bottom: 8px; }
 .empty p { margin: 0; max-width: 380px; }
+.empty > .btn { margin-top: 10px; }
 
 /* ---------- Alphabetical index & storage tag ---------- */
 .az-bar { display: flex; flex-wrap: wrap; gap: 2px; background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: blur(8px); border: 1px solid var(--border); border-radius: 12px; padding: 5px; position: sticky; top: -24px; z-index: 6; }
@@ -426,6 +427,10 @@ button.chip:hover { border-color: var(--border-strong); }
 .auth-form .card { border: 0; background: none; padding: 0; gap: 14px; }
 .auth-form h2 { font-size: 24px; font-weight: 700; letter-spacing: -0.025em; margin-bottom: 4px; }
 .lang-switch { position: absolute; top: 20px; right: 24px; }
+/* Modo local sin clave: una sola columna, centrada (no hay formulario ni ilustración). */
+.auth.local-entry { grid-template-columns: 1fr; }
+.local-entry .brand { padding: 0; }
+.local-entry h2 { display: flex; align-items: center; gap: 8px; }
 .or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
 .or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 

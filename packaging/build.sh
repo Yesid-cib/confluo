@@ -6,9 +6,10 @@
 #   dist/PKGBUILD y dist/confluo.install           Arch Linux: makepkg, o packaging/arch/build-in-container.sh
 #   dist/SHA256SUMS                                sumas de todo lo anterior
 # Uso: packaging/build.sh [x64|arm64]
-# Requisitos: Node 22.5+ y npm, curl, tar y gzip. rclone se compila desde su código con Go 1.26+ si está
-# instalado (código verificado por sum.golang.org); si no, se descarga el binario oficial de rclone.org.
-# Para el .rpm: rpm-build. Para el .deb: dpkg (en Fedora: sudo dnf install dpkg).
+# Requisitos: Node 22.5+ y npm, curl, tar y gzip. rclone se compila desde su código si está instalado Go
+# (1.21 o más reciente: compila siempre con Go 1.26.0, que descarga si hace falta, para que el binario salga
+# idéntico en cualquier equipo; código verificado por sum.golang.org); si no, se descarga el binario
+# oficial de rclone.org. Para el .rpm: rpm-build. Para el .deb: dpkg (en Fedora: sudo dnf install dpkg).
 set -euo pipefail
 umask 022
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,8 +25,16 @@ HOST_ARCH="$(case "$(uname -m)" in aarch64|arm64) echo arm64;; x86_64|amd64) ech
 VERSION="$(node -p "require('$ROOT/package.json').version")"
 NODE_VERSION="${NODE_VERSION:-v22.23.5}"
 RCLONE_VERSION="${RCLONE_VERSION:-v1.76.1}"
+GO_TOOLCHAIN="${GO_TOOLCHAIN:-go1.26.0}"
 OUT="$ROOT/dist"; WORK="$ROOT/build/linux-$ARCH"; CACHE="$ROOT/build/cache"
 PKG="$WORK/confluo-$VERSION"; APPDIR="$PKG/opt/confluo"
+# Las notas de los paquetes (.rpm, .deb y la versión publicada) salen del changelog de confluo.spec:
+# su última entrada tiene que ser la de esta versión.
+SPEC_VERSION="$(sed -n '/^\* [A-Z][a-z][a-z] /{s/.* - \([0-9][^ ]*\)-[0-9][0-9]*$/\1/p;q}' "$HERE/fedora/confluo.spec")"
+[ "$SPEC_VERSION" = "$VERSION" ] || {
+  echo "La última entrada del changelog de packaging/fedora/confluo.spec es de la versión ${SPEC_VERSION:-?}, no de la $VERSION de package.json: añade la de $VERSION." >&2
+  exit 1
+}
 # Fecha fija de la versión (la de su entrada en el changelog de confluo.spec): el mismo código produce
 # exactamente el mismo .tar.gz, se construya cuando se construya.
 if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
@@ -74,11 +83,12 @@ elif [ ! -x "$RCLONE_CACHED" ]; then
   if command -v go >/dev/null; then
     echo "    compilando rclone $RCLONE_VERSION desde su código (verificado por sum.golang.org)…"
     MOD="$WORK/rclone-build"; mkdir -p "$MOD"
-    # El proxy y la base de sumas oficiales de Go, aunque la distribución los haya cambiado (algunas los desactivan).
-    export GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" GOSUMDB="${GOSUMDB:-sum.golang.org}"
+    # El proxy y la base de sumas oficiales de Go, aunque la distribución los haya cambiado (algunas los
+    # desactivan), y siempre la misma versión de Go: con otra, el binario cambiaría.
+    export GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" GOSUMDB="${GOSUMDB:-sum.golang.org}" GOTOOLCHAIN="$GO_TOOLCHAIN"
     if ! ( cd "$MOD" && go mod init confluo.local/rclone-build \
-      && GOTOOLCHAIN=auto GOFLAGS=-mod=mod go get "github.com/rclone/rclone@$RCLONE_VERSION" \
-      && GOTOOLCHAIN=auto GOFLAGS=-mod=mod CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath \
+      && GOFLAGS=-mod=mod go get "github.com/rclone/rclone@$RCLONE_VERSION" \
+      && GOFLAGS=-mod=mod CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath \
            -ldflags "-s -X github.com/rclone/rclone/fs.Version=$RCLONE_VERSION" -o "$RCLONE_CACHED.part" github.com/rclone/rclone
     ) > "$WORK/rclone-build.log" 2>&1; then
       echo "No se pudo compilar rclone; detalles en $WORK/rclone-build.log" >&2; exit 1
@@ -126,7 +136,7 @@ if command -v rpmbuild >/dev/null; then
     --define "_topdir $TOP" --define "confluo_version $VERSION" \
     --define "confluo_arch $ARCH" --define "rpm_arch $RPM_ARCH" \
     --define "dist %{nil}" --target "$RPM_ARCH" \
-    --define "_binary_payload w19.zstdio" \
+    --define "_binary_payload w19.zstdio" --define "_buildhost reproducible" \
     --define "use_source_date_epoch_as_buildtime 1" --define "clamp_mtime_to_source_date_epoch 1"
   RPM="$OUT/confluo-$VERSION-1.$RPM_ARCH.rpm"
   cp "$TOP/RPMS/$RPM_ARCH/confluo-$VERSION-1.$RPM_ARCH.rpm" "$RPM"
@@ -152,7 +162,9 @@ if command -v dpkg-deb >/dev/null; then
   node "$HERE/debian/changelog.mjs" "$HERE/fedora/confluo.spec" | gzip -9n > "$D/usr/share/doc/confluo/changelog.Debian.gz"
   install -d "$D/usr/share/man/man1"; gzip -9n < "$L/confluo.1" > "$D/usr/share/man/man1/confluo.1.gz"
   install -Dm0644 "$HERE/debian/lintian-overrides" "$D/usr/share/lintian/overrides/confluo"
-  SIZE="$(du -sk --apparent-size --exclude=DEBIAN "$D" | cut -f1)"
+  # Tamaño instalado en KiB, archivo por archivo como dpkg-gencontrol: no depende del sistema de archivos.
+  SIZE="$(cd "$D" && find . -mindepth 1 -path ./DEBIAN -prune -o -printf '%y %s\n' \
+    | awk '{ n += ($1 == "f" || $1 == "l") ? int(($2 + 1023) / 1024) : 1 } END { print n + 1 }')"
   sed -e "s/@VERSION@/$VERSION/" -e "s/@DEB_ARCH@/$DEB_ARCH/" -e "s/@SIZE@/$SIZE/" "$HERE/debian/control.in" > "$D/DEBIAN/control"
   install -m0644 "$HERE/debian/conffiles" "$D/DEBIAN/conffiles"
   for s in postinst prerm postrm; do install -m0755 "$HERE/debian/$s" "$D/DEBIAN/$s"; done

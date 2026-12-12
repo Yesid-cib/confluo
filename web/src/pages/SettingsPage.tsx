@@ -10,24 +10,41 @@ import { ConfirmDialog } from '../components/dialogs'
 
 export function SettingsPage() {
   const { t } = useI18n()
-  const { user } = useSession()
+  const { user, server } = useSession()
+  // On this computer (local mode) there are no accounts, passwords or sessions to manage.
+  const local = !!server?.local
   return (
     <div className="page">
       <div className="page-head"><h1>{t('Ajustes')}</h1></div>
-      <div className="grid-cards">
-        <Profile />
-        <Password />
-      </div>
-      <TwoFactor />
-      <Sessions />
-      {user?.role === 'admin' && (
+      {local ? <div className="grid-cards"><ThisDevice /></div> : (
         <>
-          <h2 className="section-title"><Shield size={18} /> {t('Administración')}</h2>
-          <GoogleConfig />
-          <Users />
-          <System />
+          <div className="grid-cards">
+            <Profile />
+            <Password />
+          </div>
+          <TwoFactor />
+          <Sessions />
         </>
       )}
+      {user?.role === 'admin' && (
+        <>
+          {!local && <h2 className="section-title"><Shield size={18} /> {t('Administración')}</h2>}
+          {!local && <GoogleConfig />}
+          {!local && <Users />}
+          <System local={local} />
+        </>
+      )}
+    </div>
+  )
+}
+
+function ThisDevice() {
+  const { t, lang, setLang } = useI18n()
+  return (
+    <div className="card stack">
+      <h2><Laptop size={18} /> {t('Este equipo')}</h2>
+      <p className="muted small">{t('Confluo se abre sin usuario ni contraseña, y solo desde tu usuario de este equipo. Google Drive es solo una conexión para guardar y pasar archivos: no sirve para entrar.')}</p>
+      <Field label={t('Idioma')}><select value={lang} onChange={(e) => setLang(e.target.value as 'es' | 'en')}><option value="es">Español</option><option value="en">English</option></select></Field>
     </div>
   )
 }
@@ -237,7 +254,7 @@ function Users() {
   )
 }
 
-function System() {
+function System({ local }: { local: boolean }) {
   const { t } = useI18n()
   const toast = useToast()
   const { data } = useAsync(() => api.get<any>('/admin/system'), [])
@@ -255,9 +272,11 @@ function System() {
         <dt>{t('Plataforma')}</dt><dd>{data.platform}</dd>
         <dt>{t('Base de datos')}</dt><dd>{bytes(data.dbBytes)}</dd>
         <dt>{t('Subida máxima')}</dt><dd>{bytes(data.maxUploadBytes)}</dd>
-        <dt>{t('Registro')}</dt><dd>{data.registration === 'open' ? t('Abierto') : data.registration === 'approval' ? t('Con aprobación del administrador') : t('Cerrado')}</dd>
+        {local
+          ? <><dt>{t('Acceso')}</dt><dd>{t('Solo este equipo, sin contraseña')}</dd></>
+          : <><dt>{t('Registro')}</dt><dd>{data.registration === 'open' ? t('Abierto') : data.registration === 'approval' ? t('Con aprobación del administrador') : t('Cerrado')}</dd></>}
         <dt>{t('Cifrado de archivos')}</dt><dd>{data.encryptFiles ? <span className="chip ok"><Lock size={12} /> AES-256-GCM</span> : t('Desactivado')}</dd>
-        <dt>{t('Totales')}</dt><dd>{t('{u} usuarios · {f} archivos · {a} cuentas', { u: data.counts.users, f: data.counts.files, a: data.counts.accounts })}</dd>
+        <dt>{t('Totales')}</dt><dd>{local ? t('{f} archivos · {a} cuentas', { f: data.counts.files, a: data.counts.accounts }) : t('{u} usuarios · {f} archivos · {a} cuentas', { u: data.counts.users, f: data.counts.files, a: data.counts.accounts })}</dd>
       </dl>
       <div className="inline"><button className="btn" onClick={backup}><Download size={16} /> {t('Descargar copia de la base de datos')}</button><span className="muted small">{t('Las credenciales y las claves de los archivos siguen cifradas con ENCRYPTION_KEY: guarda esa clave aparte, sin ella no se pueden recuperar los archivos.')}</span></div>
     </div>

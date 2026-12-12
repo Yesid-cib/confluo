@@ -1,7 +1,7 @@
 #!/bin/bash
 # Prueba de instalación de Confluo dentro de un contenedor limpio (la lanza packaging/test/run.sh).
 #   /pkgs  paquetes de dist/ (solo lectura)      /t  esta carpeta (client.mjs, asuser.mjs)
-# Uso: CONFLUO_VERSION=1.2.1 in-container.sh deb|apt|rpm|arch|tgz      (tgz: el portable con install.sh)
+# Uso: CONFLUO_VERSION=1.3.0 in-container.sh deb|apt|rpm|arch|tgz      (tgz: el portable con install.sh)
 set -u
 KIND="$1"
 V="${CONFLUO_VERSION:?falta CONFLUO_VERSION}"
@@ -75,8 +75,10 @@ stop_user_procs() {
   done
   return 1
 }
-client() {
-  "$NODE" /t/client.mjs "$@" > /tmp/client.out 2>&1
+client() { "$NODE" /t/client.mjs "$@" > /tmp/client.out 2>&1; client_result; }
+# El mismo cliente, pero como el usuario «prueba» (el del modo escritorio).
+client_prueba() { "${AS_USER[@]}" "$NODE" /t/client.mjs "$@" > /tmp/client.out 2>&1; client_result; }
+client_result() {
   cat /tmp/client.out
   PASS=$((PASS + $(grep -c '^PASS' /tmp/client.out))); FAIL=$((FAIL + $(grep -c '^FAIL' /tmp/client.out)))
   grep -q '^\(PASS\|FAIL\)' /tmp/client.out || ko "cliente de prueba: $(tail -n 5 /tmp/client.out | tr '\n' ' ')"
@@ -135,11 +137,16 @@ check "el archivo se guarda cifrado en el volumen (sin texto legible)" \
   sh -c '! grep -rq "contenido secreto" /var/lib/confluo/volumes && [ -n "$(find /var/lib/confluo/volumes -type f | head -1)" ]'
 check "el servicio se detiene limpio" stop_user_procs confluo
 
-# 3. Modo escritorio para una persona normal
+# 3. Modo escritorio para una persona normal: solo este equipo, sin usuario ni contraseña
 useradd -m prueba > /dev/null 2>&1
 AS_USER=(env -i HOME=/home/prueba USER=prueba LOGNAME=prueba PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 "$NODE" /t/asuser.mjs prueba)
 check "modo escritorio: confluo start" "${AS_USER[@]}" confluo start
 client quick http://127.0.0.1:8484
+check "modo escritorio: clave de apertura privada (600, solo de prueba)" test "$(stat -c %a:%U /home/prueba/.local/share/confluo/.local-key)" = 600:prueba
+check "modo escritorio: «confluo» abre la dirección con la clave de un solo uso" sh -c '"$@" confluo open > /tmp/open.out 2>&1 && grep -q "http://localhost:8484/#clave=" /tmp/open.out' _ "${AS_USER[@]}"
+OPEN_URL="$(grep -o 'http://localhost:8484/#clave=[A-Za-z0-9_-]*' /tmp/open.out | head -n 1)"
+client local-otro "$OPEN_URL"
+client_prueba local "$OPEN_URL"
 check "modo escritorio: confluo status" sh -c '"$@" confluo status | grep -q "^En marcha"' _ "${AS_USER[@]}"
 check "modo escritorio: datos en ~/.local/share/confluo (700)" test "$(stat -c %a:%U /home/prueba/.local/share/confluo)" = 700:prueba
 check "modo escritorio: solo escucha en este equipo (127.0.0.1:8484)" grep -q ' 0100007F:2124 00000000:0000 0A ' /proc/net/tcp

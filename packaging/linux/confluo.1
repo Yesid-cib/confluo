@@ -1,6 +1,6 @@
 .\" -*- coding: UTF-8 -*-
 .\" Página de manual de Confluo (man confluo).
-.TH CONFLUO 1 "diciembre de 2026" "Confluo 1.2.1" "Órdenes de usuario"
+.TH CONFLUO 1 "diciembre de 2026" "Confluo 1.3.0" "Órdenes de usuario"
 .SH NOMBRE
 confluo \- une varias cuentas de almacenamiento en un solo drive autoalojado
 .SH SINOPSIS
@@ -24,8 +24,11 @@ Se usa de dos maneras:
 La orden
 .B confluo
 arranca Confluo para tu usuario en segundo plano y lo abre en el navegador, en
-.IR http://localhost:8484 .
-Solo se puede entrar desde este equipo. Los datos se guardan en
+.IR http://localhost:8484 ,
+sin usuario ni contraseña. Solo se puede entrar desde este equipo y con tu
+usuario: el navegador recibe una clave de un solo uso que solo tu usuario puede
+leer, y Confluo comprueba que la conexión viene de tu usuario. Los datos se
+guardan en
 .IR ~/.local/share/confluo .
 .TP
 .B Modo servidor
@@ -33,18 +36,22 @@ El servicio del sistema
 .B confluo.service
 atiende a toda la red en el puerto 8080 con el usuario del sistema
 .BR confluo ,
-sin privilegios. Se activa con
+sin privilegios. Como otros equipos pueden llegar a él, pide cuentas con
+contraseña. Se activa con
 .BR "sudo systemctl enable \-\-now confluo" .
 Sus datos se guardan en
 .IR /var/lib/confluo .
 .PP
-Google Drive funciona sin proyecto de Google Cloud gracias a rclone, que viene
-incluido: pulsa «Continuar con Google» en el mismo equipo donde corre Confluo.
+Google Drive es solo una conexión para guardar y pasar archivos, no una forma de
+entrar: se conecta en Almacenamiento → Google Drive, en el mismo equipo donde
+corre Confluo, y Google pide permiso solo en ese momento. Funciona sin proyecto
+de Google Cloud gracias a rclone, que viene incluido y habla con Google por
+HTTPS; los archivos se cifran en el equipo antes de subirlos.
 .SH ÓRDENES
 .TP
 .BR open " (o ninguna orden)"
 Arranca Confluo en segundo plano, si no estaba en marcha, y lo abre en el
-navegador. Si el servicio del sistema está activo, abre ese.
+navegador sin usuario ni contraseña.
 .TP
 .B start
 Arranca en segundo plano sin abrir el navegador.
@@ -74,10 +81,14 @@ Muestra la ayuda.
 .SH ARCHIVOS
 .TP
 .I ~/.config/confluo/confluo.env
-Configuración del modo escritorio: puerto, registro de cuentas, Google…
+Configuración del modo escritorio: puerto, cuentas de Google, acceso desde la
+red…
 .TP
 .I ~/.local/share/confluo
-Datos del modo escritorio.
+Datos del modo escritorio. El archivo
+.I .local\-key
+es la clave de un solo uso con la que se abre Confluo; cambia cada vez que se
+usa y cada vez que arranca.
 .TP
 .I ~/.local/state/confluo/confluo.log
 Registro del modo escritorio.
@@ -98,7 +109,14 @@ Desinstalar Confluo nunca borra los datos.
 .SH ENTORNO
 .TP
 .BR CONFLUO_PORT ", " CONFLUO_HOST
-Puerto y dirección del modo escritorio (por defecto 8484 y 127.0.0.1).
+Puerto y dirección del modo escritorio (por defecto 8484 y 127.0.0.1). Con
+otra dirección, como 0.0.0.0, otros equipos de la red pueden entrar y Confluo
+pide cuentas con contraseña.
+.TP
+.B LOCAL_MODE
+Con
+.B LOCAL_MODE=0
+el modo escritorio también pide cuentas con contraseña.
 .TP
 .B CONFLUO_DATA
 Otra carpeta de datos para el modo escritorio.

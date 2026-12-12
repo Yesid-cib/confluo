@@ -12,13 +12,17 @@ import { RateLimiter, clientKey } from '../lib/limit.js'
 import { rcloneAvailable } from '../lib/rclone.js'
 import { isOnDevice } from '../lib/hostguard.js'
 import { checkSetupCode, clearSetupCode } from '../lib/setup.js'
+import { localOwnerId, localPeer, useLocalKey } from '../lib/local.js'
 import { assertStrongPassword } from '../lib/passwords.js'
 import { newRecoveryCodes, newTotpSecret, otpauthUrl, verifyTotp } from '../lib/totp.js'
 
 export const authRouter = Router()
 
 export const userCount = () => one<{ c: number }>('SELECT COUNT(*) c FROM users')!.c
-export const registrationMode = () => (userCount() === 0 ? 'open' : config.registration)
+export const registrationMode = () => (config.localMode ? 'closed' : userCount() === 0 ? 'open' : config.registration)
+
+/** Local mode has no accounts to sign in to or create: Confluo opens straight away (lib/local.ts). */
+export const localModeError = () => new HttpError(403, 'LOCAL_MODE', 'Confluo opens without signing in on this computer: open it from the applications menu')
 
 /** Creates a user. The very first account becomes an active admin; in "approval" mode others wait. */
 export function createUser(name: string, email: string, passwordHash: string | null) {
@@ -39,7 +43,7 @@ export function createUser(name: string, email: string, passwordHash: string | n
  * Until the first account exists, only this device or someone holding the setup code (server log /
  * DATA_DIR/.setup-code) may create it: otherwise whoever finds a fresh server first becomes its admin.
  */
-export const setupPending = () => userCount() === 0
+export const setupPending = () => !config.localMode && userCount() === 0
 const setupLimit = new RateLimiter(5, 15 * 60_000)
 export function assertSetupAllowed(req: Request, code: unknown) {
   if (!setupPending() || isOnDevice(req)) return
@@ -62,6 +66,8 @@ authRouter.get('/me', (req, res) => {
     // How this person can re-confirm who they are when a sensitive action asks for it.
     user: req.user && u ? { ...req.user, hasPassword: !!u.password_hash, twoFactor: !!u.totp_secret, linkedGoogle } : null,
     server: {
+      // Local mode: no sign-in on this computer; the launcher opens the app with a one-time key.
+      local: config.localMode,
       registration: mode !== 'closed', registrationMode: mode, setup, setupCodeRequired: setup && !onDevice,
       googleLogin: !!getGoogleConfig(), googleLocal: rcloneAvailable(), onDevice, maxGoogleAccounts: config.maxGoogleAccounts,
       maxUploadBytes: config.maxUploadBytes,
@@ -83,6 +89,7 @@ export const tooMany = () => new HttpError(429, 'TOO_MANY_ATTEMPTS', 'Too many a
 const dummyHash = hashPassword(randomToken(16))
 
 authRouter.post('/register', h(async (req, res) => {
+  if (config.localMode) throw localModeError()
   const ip = clientKey(req.ip)
   if (registerLimit.blocked(ip)) throw tooMany()
   registerLimit.hit(ip)
@@ -133,6 +140,7 @@ function checkSecondFactor(user: any, code: string): boolean {
 }
 
 authRouter.post('/login', h(async (req, res) => {
+  if (config.localMode) throw localModeError()
   const email = str(req.body?.email, 'Email', { max: 190 }).toLowerCase()
   const password = str(req.body?.password, 'Password', { max: 200 })
   const ip = clientKey(req.ip)
@@ -156,7 +164,32 @@ authRouter.post('/login', h(async (req, res) => {
   res.json({ ok: true })
 }))
 
+/*
+ * Local mode: the launcher opens Confluo with a one-time key that only this computer's user can read
+ * (lib/local.ts). Only from a browser on this device, never through a proxy: the key alone is not enough.
+ */
+const localLimit = new RateLimiter(20, 10 * 60_000)
+authRouter.post('/local', h((req, res) => {
+  if (!config.localMode) throw new HttpError(404, 'NOT_FOUND', 'Unknown API route')
+  // Every attempt comes from 127.0.0.1, so failures count per OS user: another user of this computer
+  // cannot lock the owner out by spending the attempts.
+  const peer = localPeer(req.socket)
+  const bucket = `uid:${peer.uid ?? clientKey(req.ip)}`
+  if (localLimit.blocked(bucket)) throw tooMany()
+  // A browser on this device, of this same OS user (not another user of the computer who glimpsed the
+  // key), and the current one-time key. The key is only spent when everything else is right.
+  if (!isOnDevice(req) || !peer.same || !useLocalKey(req.body?.key)) {
+    localLimit.hit(bucket)
+    throw new HttpError(403, 'LOCAL_KEY_INVALID', 'Open Confluo from the applications menu of this computer')
+  }
+  const owner = localOwnerId()
+  createSession(res, req, owner)
+  logActivity(owner, 'auth.login', 'user', owner, { via: 'local' })
+  res.json({ ok: true })
+}))
+
 authRouter.post('/2fa/verify', h((req, res) => {
+  if (config.localMode) throw localModeError()
   const t = verifySigned<{ uid: string }>(parseCookies(req)[MFA_COOKIE])
   if (!t) throw new HttpError(401, 'MFA_EXPIRED', 'Sign in again')
   if (mfaLimit.blocked(t.uid)) throw tooMany()
@@ -300,9 +333,11 @@ oauthRouter.get('/google/start', h((req, res) => {
   const ip = clientKey(req.ip)
   if (oauthStartLimit.blocked(ip)) throw tooMany()
   oauthStartLimit.hit(ip)
+  let flow = req.query.flow === 'connect' ? 'connect' : 'login'
+  // Local mode: Google only connects storage; it is never a way in.
+  if (flow === 'login' && config.localMode) throw localModeError()
   const cfg = getGoogleConfig()
   if (!cfg) throw new HttpError(400, 'GOOGLE_NOT_CONFIGURED', 'An administrator must add Google OAuth credentials in Settings first')
-  let flow = req.query.flow === 'connect' ? 'connect' : 'login'
   if (flow === 'connect' && !req.user) throw new HttpError(401, 'UNAUTHENTICATED', 'Sign in required')
   // A linked Google account also signs in to this Confluo account: linking one is a sensitive action.
   if (flow === 'connect') {

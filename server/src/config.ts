@@ -47,6 +47,21 @@ export function parseTrustProxy(raw: string | undefined): boolean | number | str
 const num = (v: string | undefined, d: number) => (v && !Number.isNaN(Number(v)) ? Number(v) : d)
 const bool = (v: string | undefined, d: boolean) => (v === undefined || v === '' ? d : ['1', 'true', 'yes'].includes(v.toLowerCase()))
 
+/** HOST values that only this device can reach. */
+export const isLoopbackHost = (host: string) => host === 'localhost' || host === '::1' || (net.isIPv4(host) && host.startsWith('127.'))
+
+/**
+ * LOCAL_MODE=1 (what the desktop app uses): Confluo opens without signing in, because only this
+ * device can reach it. It needs HOST to be a loopback address: with a HOST that other devices can
+ * reach (0.0.0.0, a LAN IP...) it is switched off, with a warning, and everyone signs in as usual.
+ */
+export function parseLocalMode(raw: string | undefined, host: string): boolean {
+  if (!bool(raw, false)) return false
+  if (isLoopbackHost(host)) return true
+  console.warn(`[security] LOCAL_MODE se ignora porque HOST=${host} deja entrar desde otros equipos: se pedirá iniciar sesión. Usa HOST=127.0.0.1 para abrir Confluo sin iniciar sesión.`)
+  return false
+}
+
 // Everything this process writes (database, volumes, backups, secrets) is private to its OS user.
 process.umask(0o077)
 
@@ -66,9 +81,13 @@ function secret(name: string): string {
   return generated
 }
 
+const host = process.env.HOST || '0.0.0.0'
+
 export const config = {
   port: num(process.env.PORT, 8080),
-  host: process.env.HOST || '0.0.0.0',
+  host,
+  /** No sign-in: this computer's user is the owner (see lib/local.ts). Only with a loopback HOST. */
+  localMode: parseLocalMode(process.env.LOCAL_MODE, host),
   publicUrl: (process.env.PUBLIC_URL || `http://localhost:${num(process.env.PORT, 8080)}`).replace(/\/$/, ''),
   dataDir,
   dbFile: path.join(dataDir, 'confluo.db'),

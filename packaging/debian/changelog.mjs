@@ -21,6 +21,15 @@ for (const line of spec.slice(start + 12).split('\n')) {
 }
 if (!entries.length) throw new Error('el %changelog de confluo.spec está vacío')
 
+// Debian exige que cada entrada sea posterior a la anterior, y el %changelog solo trae el día: las
+// versiones del mismo día se separan por horas (la más antigua a las 00:00, la siguiente a la 01:00…).
+const sameDay = new Map()
+for (const e of [...entries].reverse()) {
+  const n = sameDay.get(e.date) ?? 0
+  sameDay.set(e.date, n + 1)
+  e.date = e.date.replace('00:00:00', `${String(n).padStart(2, '0')}:00:00`)
+}
+
 // Líneas de 78 caracteres como mucho, con la sangría de Debian.
 function wrap(text, width) {
   const lines = []

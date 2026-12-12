@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Confluo — lanzador para Linux (Fedora, Ubuntu, Debian, Arch y otras distribuciones con systemd).
-#   confluo              abre Confluo en el navegador (arranca el servidor si hace falta)
+#   confluo              abre Confluo en el navegador, sin iniciar sesión (arranca el servidor si hace falta)
 #   confluo start|stop|restart|status|logs|serve|set-role|version|help
 set -euo pipefail
 
@@ -16,7 +16,7 @@ VERSION="$(cat "$APP/VERSION" 2>/dev/null || echo desconocida)"
 RCLONE="${RCLONE_BIN:-}"
 [ -n "$RCLONE" ] || { [ -x "$APP/runtime/bin/rclone" ] && RCLONE="$APP/runtime/bin/rclone"; } || RCLONE="$(command -v rclone || true)"
 
-# ---- Modo usuario: datos en tu carpeta personal, solo accesible desde este equipo ----
+# ---- Modo escritorio: datos en tu carpeta personal; solo este equipo, sin usuario ni contraseña ----
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONF_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
@@ -26,9 +26,11 @@ load_user_env() {
   export DATA_DIR="${CONFLUO_DATA:-$DATA_HOME/confluo}"
   export WEB_DIST="$APP/web"
   export NODE_ENV=production
-  # Valores por defecto del modo escritorio: puerto propio y solo localhost.
+  # Valores por defecto del modo escritorio: puerto propio, solo localhost y sin iniciar sesión.
   export PORT="${CONFLUO_PORT:-8484}"
   export HOST="${CONFLUO_HOST:-127.0.0.1}"
+  export LOCAL_MODE="${LOCAL_MODE:-1}"
+  # shellcheck source=/dev/null
   if [ -f "$USER_CONF" ]; then set -a; . "$USER_CONF"; set +a; fi
   export PUBLIC_URL="${PUBLIC_URL:-http://localhost:$PORT}"
   umask 077
@@ -42,17 +44,17 @@ write_default_user_conf() {
   mkdir -p "$(dirname "$USER_CONF")"
   ( umask 077; cat > "$USER_CONF" <<CONF
 # Configuración de Confluo para ${USER:-$(id -un)} (modo escritorio). Se lee al arrancar.
+# Confluo se abre sin usuario ni contraseña y solo desde este equipo y tu usuario.
 # Cambia el puerto si 8484 está ocupado:
 # PORT=8484
-# Para que otros equipos de tu red entren, usa HOST=0.0.0.0 y abre el puerto en el cortafuegos.
-# HOST=127.0.0.1
-# Google Drive funciona sin Google Cloud gracias a rclone (incluido): pulsa "Continuar con Google".
-# Cuántas cuentas de Google puedes enlazar (sus GB se suman):
+# Google Drive es solo una conexión para guardar y pasar archivos (no sirve para entrar): se conecta
+# en Confluo → Almacenamiento → Google Drive, sin Google Cloud, con el rclone incluido.
+# Cuántas cuentas de Google puedes conectar (sus GB se suman):
 # MAX_GOOGLE_ACCOUNTS=4
-# App de Google propia (opcional, solo para entrar con Google desde otros equipos):
-# GOOGLE_CLIENT_ID=
-# GOOGLE_CLIENT_SECRET=
-# Registro de cuentas nuevas: open | approval | closed
+# Para que otros equipos de tu red entren: HOST=0.0.0.0 y abre el puerto en el cortafuegos. Entonces
+# sí hay cuentas con contraseña, porque cualquiera de la red podría llegar a Confluo.
+# HOST=127.0.0.1
+# Registro de cuentas nuevas en ese caso: open | approval | closed
 # REGISTRATION=approval
 CONF
   )
@@ -103,14 +105,28 @@ stop_bg() {
   else echo "Confluo no estaba en marcha."; fi
 }
 
+# Sin iniciar sesión: solo con HOST de loopback (si no, el servidor pide cuentas y contraseñas).
+local_mode() {
+  case "$LOCAL_MODE" in 1|true|yes|TRUE|YES) ;; *) return 1 ;; esac
+  case "$HOST" in 127.*|localhost|::1) return 0 ;; *) return 1 ;; esac
+}
+
 open_ui() {
-  # Si el servicio del sistema está activo, abre ese en vez de arrancar otro.
+  start_bg || exit 1
+  URL="$PUBLIC_URL"
+  if local_mode; then
+    # Un Confluo de una versión anterior (con inicio de sesión) que siga en marcha se reinicia con esta.
+    if [ ! -s "$DATA_DIR/.local-key" ] && running_pid >/dev/null; then
+      stop_bg >/dev/null
+      start_bg || exit 1
+    fi
+    # Clave de un solo uso que solo tu usuario puede leer: abre Confluo sin usuario ni contraseña.
+    KEY="$(cat "$DATA_DIR/.local-key" 2>/dev/null || true)"
+    [ -n "$KEY" ] && URL="$PUBLIC_URL/#clave=$KEY"
+  fi
   if command -v systemctl >/dev/null && systemctl is-active --quiet confluo.service 2>/dev/null; then
     local port; port="$(sed -n 's/^PORT=//p' /etc/confluo/confluo.env 2>/dev/null | tail -1)"
-    URL="http://localhost:${port:-8080}"
-  else
-    start_bg || exit 1
-    URL="$PUBLIC_URL"
+    echo "Aviso: el servicio para la red también está en marcha en http://localhost:${port:-8080} (con sus propios datos y con inicio de sesión)."
   fi
   if command -v xdg-open >/dev/null && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
     xdg-open "$URL" >/dev/null 2>&1 &
@@ -124,7 +140,7 @@ usage() {
 Confluo $VERSION — une varias cuentas de almacenamiento en un solo drive.
 
 Uso: confluo [orden]
-  (sin orden) | open   Arranca Confluo en segundo plano y lo abre en el navegador
+  (sin orden) | open   Abre Confluo en el navegador, sin usuario ni contraseña (lo arranca si hace falta)
   start                Arranca en segundo plano sin abrir el navegador
   stop | restart       Detiene / reinicia el Confluo de tu usuario
   status               Muestra si está en marcha, la dirección y dónde guarda los datos
@@ -134,8 +150,10 @@ Uso: confluo [orden]
                        Cambia el rol de una cuenta (--system: la del servicio del sistema)
   version | help
 
-Modo escritorio: datos en ${CONFLUO_DATA:-~/.local/share/confluo}, configuración en ~/.config/confluo/confluo.env
-Modo servidor:   sudo systemctl enable --now confluo   (configuración en /etc/confluo/confluo.env)
+Modo escritorio: solo este equipo, sin usuario ni contraseña. Datos en ${CONFLUO_DATA:-~/.local/share/confluo},
+                 configuración en ~/.config/confluo/confluo.env
+Modo servidor:   para entrar desde otros equipos de tu red, con cuentas y contraseñas:
+                 sudo systemctl enable --now confluo   (configuración en /etc/confluo/confluo.env)
 USAGE
 }
 

@@ -8,6 +8,8 @@ export interface User {
 }
 export interface ServerInfo {
   registration: boolean; registrationMode?: 'open' | 'approval' | 'closed'; googleLogin: boolean; maxUploadBytes: number
+  /** Local mode (desktop app): no sign-in, this computer's user is the owner; Google only connects storage. */
+  local?: boolean
   /** Only sent to signed-in people. */
   version?: string
   /** No account exists yet: the first one becomes the administrator. */

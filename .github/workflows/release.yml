@@ -1,0 +1,199 @@
+# Paquetes de Linux de cada versión.
+# Al publicar una versión en GitHub (Releases → Draft a new release, etiqueta vX.Y.Z sobre main → Publish
+# release), construye el .rpm, el .deb, el paquete de Arch y el portable, los prueba instalándolos en
+# contenedores limpios de Fedora, Ubuntu, Debian y Arch, pasa lintian y los adjunta a la versión con
+# SHA256SUMS, una atestación de procedencia y las notas de la versión (lo que escribas al publicarla se
+# conserva arriba).
+# Cada cambio en packaging/ que llega a main hace la misma construcción y las mismas pruebas, sin publicar
+# nada. A mano (Actions → Paquetes de Linux → Run workflow) se puede repetir para una versión ya publicada.
+name: Paquetes de Linux
+
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths:
+      - 'packaging/**'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Etiqueta de una versión ya publicada (por ejemplo v1.3.0) a la que adjuntar los paquetes. Vacío: solo construir y probar.'
+        type: string
+        required: false
+        default: ''
+
+permissions: {}
+
+concurrency:
+  group: paquetes-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  CONTAINER_ENGINE: docker
+
+jobs:
+  construir:
+    name: Construir y probar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    outputs:
+      reproduced: ${{ steps.reproducible.outputs.reproduced }}
+    steps:
+      - name: Código de la versión
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG != '' && format('refs/tags/{0}', env.TAG) || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      # Go solo arranca la compilación de rclone: packaging/build.sh fija la versión exacta (GO_TOOLCHAIN).
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.0'
+          cache: false
+
+      - name: Comprobar la versión
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          if [ -n "$TAG" ]; then
+            if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::La etiqueta «$TAG» no tiene la forma vX.Y.Z (por ejemplo v$VERSION)."
+              exit 1
+            fi
+            if [ "$TAG" != "v$VERSION" ]; then
+              echo "::error::La etiqueta $TAG no coincide con la versión $VERSION de package.json: la etiqueta debe ser v$VERSION."
+              exit 1
+            fi
+          fi
+          echo "Confluo $VERSION${TAG:+ (etiqueta $TAG)}"
+
+      - name: Herramientas de empaquetado
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends rpm lintian
+
+      - name: Dependencias, tipos y pruebas
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+
+      - name: Construir los paquetes
+        run: packaging/build.sh x64
+
+      - name: Paquete de Arch Linux
+        run: packaging/arch/build-in-container.sh
+
+      - name: ¿Es idéntico al del repositorio?
+        id: reproducible
+        run: |
+          if git diff --quiet -- packaging/arch/PKGBUILD; then
+            echo "reproduced=true" >> "$GITHUB_OUTPUT"
+            echo "El .tar.gz construido aquí es idéntico, byte a byte, al de la suma del PKGBUILD del repositorio."
+          else
+            echo "reproduced=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::El .tar.gz construido aquí no coincide con la suma del PKGBUILD del repositorio. Los paquetes son válidos (el PKGBUILD publicado lleva la suma del .tar.gz publicado), pero la construcción no fue idéntica a la local."
+            git diff -- packaging/arch/PKGBUILD
+          fi
+
+      - name: lintian
+        run: |
+          mkdir -p build/test
+          lintian --fail-on error,warning "dist/confluo_${VERSION}-1_amd64.deb" | tee build/test/lintian.txt
+
+      - name: Instalar y probar en contenedores limpios
+        run: packaging/test/run.sh
+
+      - name: Sumas y resumen
+        env:
+          REPRODUCED: ${{ steps.reproducible.outputs.reproduced }}
+        run: |
+          ( cd dist && sha256sum -c SHA256SUMS )
+          node packaging/release-notes.mjs >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Registro de la compilación de rclone
+        if: failure()
+        run: tail -n 60 build/linux-x64/rclone-build.log 2>/dev/null || echo "(no hay registro de rclone)"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paquetes
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: registros-de-pruebas
+          path: build/test/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  publicar:
+    name: Adjuntar a la versión
+    needs: construir
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Código de la versión
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: paquetes
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: registros-de-pruebas
+          path: build/test
+
+      - name: Comprobar las sumas
+        run: cd dist && sha256sum -c SHA256SUMS
+
+      - name: Atestación de procedencia
+        id: atestacion
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'dist/*'
+
+      - name: Adjuntar los paquetes y escribir las notas
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTESTED: ${{ steps.atestacion.outcome == 'success' }}
+          REPRODUCED: ${{ needs.construir.outputs.reproduced }}
+        run: |
+          gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/notas-actuales.md"
+          node packaging/release-notes.mjs --body "$RUNNER_TEMP/notas-actuales.md" > "$RUNNER_TEMP/notas.md"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notas.md"
+          echo "Listo: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"

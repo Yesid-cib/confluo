@@ -111,6 +111,17 @@ exit 0
 %dir %attr(0700,confluo,confluo) /var/lib/confluo
 
 %changelog
+* Sat Dec 12 2026 Yesid-cib <365786532+Yesid-cib@users.noreply.github.com> - 1.3.0-1
+- Se abre sin usuario ni contraseña en este equipo: el lanzador entrega al navegador una clave de
+  un solo uso que solo tu usuario puede leer, y Confluo comprueba que la conexión viene de tu
+  usuario del sistema, sin proxies ni otros equipos.
+- En el modo escritorio, Google Drive es solo una conexión de almacenamiento (Almacenamiento →
+  Google Drive): no sirve para entrar, y Google pide permiso solo al conectar.
+- El modo servidor para la red (confluo.service o HOST=0.0.0.0) sigue pidiendo cuentas.
+- rclone se compila siempre con Go 1.26.0, así que su binario sale idéntico en cualquier equipo; el
+  .rpm ya no guarda el nombre del equipo que lo construye.
+- Al publicar una versión en GitHub, los paquetes se construyen, se prueban y se adjuntan solos.
+
 * Sat Dec 12 2026 Yesid-cib <365786532+Yesid-cib@users.noreply.github.com> - 1.2.1-1
 - Seguridad (ronda 5): solo responde a sus propios nombres (protección contra DNS rebinding).
 - El primer administrador necesita un código de configuración si se crea desde otro equipo.

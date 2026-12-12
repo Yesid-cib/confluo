@@ -2,7 +2,7 @@
 # Paquete de Arch Linux a partir del paquete portable de cada versión, que ya trae su propio
 # Node.js y rclone. packaging/build.sh actualiza pkgver y la suma de abajo en cada versión.
 pkgname=confluo
-pkgver=1.2.1
+pkgver=1.3.0
 pkgrel=1
 pkgdesc='Une varias cuentas de almacenamiento en un solo drive autoalojado'
 arch=('x86_64')
@@ -19,7 +19,7 @@ install=confluo.install
 # Binarios oficiales tal cual: sin strip ni paquete de depuración.
 options=('!strip' '!debug')
 source_x86_64=("https://github.com/Yesid-cib/confluo/releases/download/v$pkgver/confluo-$pkgver-linux-x64.tar.gz")
-sha256sums_x86_64=('3f30760b4030d0ddaf384ca43a9a5712245fbc8f9cf5fec6f977d4b1bc27dbee')
+sha256sums_x86_64=('ce31fb67100b7f8f9b9e47b1aadb1fff0c04ec996600a3ac4ac1fde2a496ce2f')
 
 package() {
   cd "confluo-$pkgver"

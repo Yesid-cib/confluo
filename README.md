@@ -52,8 +52,12 @@ Confluo es una reimplementación **desde cero** de la idea de [9Drive](https://g
 **Para desarrolladores**
 - API REST `/api/v1` con claves (`cfl_…`) con **permisos** (`files:read`, `files:write`, `storage:read`), caducidad opcional, último uso y revocación. Ejemplos en cURL, JavaScript y Python dentro de la app.
 
-**Cuentas y administración**
-- Registro con email/contraseña o **Google** (entrar con Google conecta tu Google Drive al almacenamiento automáticamente); la primera cuenta es administradora.
+**Sin inicio de sesión en tu equipo**
+- En el modo escritorio Confluo se abre directamente desde el menú de aplicaciones, **sin usuario ni contraseña**. Solo tú, con tu usuario de este equipo, puedes entrar: ni otras personas del mismo equipo ni otros dispositivos de la red.
+- **Google Drive es solo una conexión** para guardar y pasar archivos, no una forma de entrar: Google pide permiso únicamente al conectarlo en *Almacenamiento*.
+
+**Cuentas y administración** (solo si abres Confluo a otros equipos de tu red)
+- Registro con email/contraseña o con Google; la primera cuenta es administradora y el administrador aprueba las nuevas.
 - Gestión de **sesiones activas**, cambio de contraseña (cierra las demás sesiones), gestión de **usuarios y roles**, credenciales de Google desde la interfaz y **copia de seguridad** de la base de datos.
 - Registro de actividad legible con filtros.
 
@@ -83,26 +87,26 @@ Confluo es una reimplementación **desde cero** de la idea de [9Drive](https://g
 
 ### Linux: paquetes listos para instalar (Fedora, Ubuntu, Debian y Arch)
 
-Descarga el paquete de tu distribución en la página de la versión: **[Confluo 1.2.1](https://github.com/Yesid-cib/confluo/releases/tag/v1.2.1)**. Cada paquete trae su propio **Node.js 22** y **rclone 1.76** (para Google Drive sin Google Cloud): no hay que instalar nada más y no falta ninguna función. Es el mismo Confluo en todas las distribuciones.
+Descarga el paquete de tu distribución en la página de la última versión: **[Confluo en GitHub Releases](https://github.com/Yesid-cib/confluo/releases/latest)**. Cada paquete trae su propio **Node.js 22** y **rclone 1.76** (para Google Drive sin Google Cloud): no hay que instalar nada más y no falta ninguna función. Es el mismo Confluo en todas las distribuciones.
 
 | Distribución | Archivo | Instalar |
 |---|---|---|
-| **Fedora** | `confluo-1.2.1-1.x86_64.rpm` | `sudo dnf install ./confluo-1.2.1-1.x86_64.rpm` |
-| **Ubuntu** y **Debian** (también Linux Mint, Pop!_OS…) | `confluo_1.2.1-1_amd64.deb` | `sudo apt install ./confluo_1.2.1-1_amd64.deb` |
-| **Arch Linux** (también Manjaro, EndeavourOS…) | `confluo-1.2.1-1-x86_64.pkg.tar.zst` | `sudo pacman -U confluo-1.2.1-1-x86_64.pkg.tar.zst` |
-| Cualquier otra con systemd | `confluo-1.2.1-linux-x64.tar.gz` | `tar -xzf confluo-1.2.1-linux-x64.tar.gz && sudo ./confluo-1.2.1/install.sh` |
+| **Fedora** | `confluo-1.3.0-1.x86_64.rpm` | `sudo dnf install ./confluo-1.3.0-1.x86_64.rpm` |
+| **Ubuntu** y **Debian** (también Linux Mint, Pop!_OS…) | `confluo_1.3.0-1_amd64.deb` | `sudo apt install ./confluo_1.3.0-1_amd64.deb` |
+| **Arch Linux** (también Manjaro, EndeavourOS…) | `confluo-1.3.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U confluo-1.3.0-1-x86_64.pkg.tar.zst` |
+| Cualquier otra con systemd | `confluo-1.3.0-linux-x64.tar.gz` | `tar -xzf confluo-1.3.0-linux-x64.tar.gz && sudo ./confluo-1.3.0/install.sh` |
 
-Después, ábrelo desde el menú de aplicaciones («Confluo») o escribe `confluo`.
+Después, ábrelo desde el menú de aplicaciones («Confluo») o escribe `confluo`. Se abre directamente, sin crear cuentas ni iniciar sesión. Para usar tus cuentas de Google, ve a **Almacenamiento → Google Drive**.
 
 - **Comprobar la descarga**: descarga también `SHA256SUMS` en la misma carpeta y ejecuta `sha256sum -c SHA256SUMS --ignore-missing` (debe decir `OK`). Los paquetes no llevan firma OpenPGP, así que en Fedora `dnf` avisa con «skipped OpenPGP checks»: es lo esperado en un paquete descargado.
-- **Probado** instalándolo en sistemas limpios de Fedora 43 y 45, Ubuntu 22.04, 24.04 y 26.04, Debian 12 y 13 y Arch Linux: instalación, servicio del sistema, modo escritorio, primera cuenta, subida y descarga cifradas, «Continuar con Google», reinstalación y desinstalación. En Arch también puedes construirlo tú: descarga `PKGBUILD` y `confluo.install` en una carpeta y ejecuta `makepkg -si`.
-- **Modo escritorio** (por usuario): `confluo` arranca Confluo en segundo plano y lo abre en el navegador en http://localhost:8484. Solo es accesible desde tu equipo. Datos en `~/.local/share/confluo`, ajustes en `~/.config/confluo/confluo.env`. Otras órdenes: `confluo stop | restart | status | logs | serve | set-role | version`, y todas explicadas en `man confluo`.
-- **Modo servidor** (para toda la red): `sudo systemctl enable --now confluo` → http://IP-del-equipo:8080. Corre como el usuario de sistema `confluo`, con systemd endurecido (solo puede escribir en `/var/lib/confluo`). Ajustes en `/etc/confluo/confluo.env`. Abre el puerto en el cortafuegos: en Fedora `sudo firewall-cmd --permanent --add-service=confluo && sudo firewall-cmd --reload`; en Ubuntu `sudo ufw allow Confluo`. Para dar el rol de administrador: `sudo confluo set-role correo@ejemplo.com admin --system`. Si creas la primera cuenta desde otro equipo, te pedirá el código de configuración: `sudo journalctl -u confluo | grep setup` (o `sudo cat /var/lib/confluo/.setup-code`).
+- **Probado** instalándolo en sistemas limpios de Fedora 43 y 45, Ubuntu 22.04, 24.04 y 26.04, Debian 12 y 13 y Arch Linux: instalación, servicio del sistema, abrir sin usuario ni contraseña (y que otro usuario del mismo equipo no pueda), subida y descarga cifradas, conectar Google Drive con el rclone incluido, reinstalación y desinstalación. En Arch también puedes construirlo tú: descarga `PKGBUILD` y `confluo.install` en una carpeta y ejecuta `makepkg -si`.
+- **Modo escritorio** (por usuario): `confluo` arranca Confluo en segundo plano y lo abre en el navegador en http://localhost:8484, **sin usuario ni contraseña**. Solo se puede entrar desde tu equipo y con tu usuario: el lanzador le pasa al navegador una clave de un solo uso que solo tu usuario puede leer. Datos en `~/.local/share/confluo`, ajustes en `~/.config/confluo/confluo.env`. Otras órdenes: `confluo stop | restart | status | logs | serve | set-role | version`, y todas explicadas en `man confluo`.
+- **Modo servidor** (para toda la red): `sudo systemctl enable --now confluo` → http://IP-del-equipo:8080. Como otros equipos pueden llegar a él, pide **cuentas con contraseña**. Corre como el usuario de sistema `confluo`, con systemd endurecido (solo puede escribir en `/var/lib/confluo`). Ajustes en `/etc/confluo/confluo.env`. Abre el puerto en el cortafuegos: en Fedora `sudo firewall-cmd --permanent --add-service=confluo && sudo firewall-cmd --reload`; en Ubuntu `sudo ufw allow Confluo`. Para dar el rol de administrador: `sudo confluo set-role correo@ejemplo.com admin --system`. Si creas la primera cuenta desde otro equipo, te pedirá el código de configuración: `sudo journalctl -u confluo | grep setup` (o `sudo cat /var/lib/confluo/.setup-code`).
 - **Copia de seguridad**: guarda la carpeta de datos completa, sobre todo `.encryption_key`. Sin esa clave no se pueden leer los archivos cifrados.
 - **Actualizar**: instala el paquete de la versión nueva igual que el primero. Se conservan los datos y los ajustes, y si el servicio estaba en marcha se reinicia con la versión nueva.
-- **Desinstalar**: `sudo dnf remove confluo`, `sudo apt remove confluo`, `sudo pacman -R confluo` o `sudo ./confluo-1.2.1/uninstall.sh`. Tus datos se conservan siempre.
+- **Desinstalar**: `sudo dnf remove confluo`, `sudo apt remove confluo`, `sudo pacman -R confluo` o `sudo ./confluo-1.3.0/uninstall.sh`. Tus datos se conservan siempre.
 
-Construir los paquetes uno mismo. Hace falta Node.js 22.5+, npm y curl; `rpm-build` para el `.rpm` y `dpkg` para el `.deb`. rclone se compila desde su código con Go 1.26+ (verificado con sum.golang.org); sin Go, se descarga el binario oficial de rclone.org y se comprueba su SHA-256.
+Construir los paquetes uno mismo. Hace falta Node.js 22.5+, npm y curl; `rpm-build` para el `.rpm` y `dpkg` para el `.deb`. Si tienes Go (1.21 o más reciente), rclone se compila desde su código, siempre con Go 1.26.0, que se descarga solo si hace falta, y cada módulo se verifica con sum.golang.org; sin Go, se descarga el binario oficial de rclone.org y se comprueba su SHA-256.
 
 ```bash
 npm install
@@ -112,7 +116,9 @@ packaging/arch/build-in-container.sh  # el paquete de Arch, con podman o docker 
 packaging/test/run.sh                 # los instala y prueba en Fedora, Ubuntu, Debian y Arch (contenedores)
 ```
 
-La construcción es reproducible: con las mismas herramientas, el mismo código da exactamente los mismos archivos, byte a byte.
+La construcción es reproducible: el mismo código da exactamente los mismos archivos, byte a byte. En cada versión, GitHub Actions lo reconstruye todo desde cero en sus equipos y comprueba que el `.tar.gz` coincide con la suma del `PKGBUILD` del repositorio.
+
+**Publicar una versión.** Sube la versión nueva a `main` (con su entrada en el `%changelog` de `packaging/fedora/confluo.spec`) y crea una versión en GitHub: *Releases → Draft a new release*, etiqueta `vX.Y.Z` sobre `main`, y *Publish release*. El workflow [`release.yml`](.github/workflows/release.yml) construye los paquetes, los prueba en las 8 distribuciones, pasa lintian, los adjunta a la versión con `SHA256SUMS` y una atestación de procedencia de GitHub, y completa las notas: lo que escribas al publicar se conserva arriba. Tarda unos 20 minutos. Cada cambio en `packaging/` que llega a `main` hace la misma prueba sin publicar nada.
 
 ### Docker
 
@@ -159,7 +165,7 @@ npm start          # abre http://localhost:8080
 Las pruebas automáticas (`.github/workflows/ci.yml`) se ejecutan en Linux, macOS y Windows en cada cambio que se sube a GitHub.
 
 ### Primeros pasos
-1. Crea la primera cuenta, que será la del administrador. Desde el propio equipo (`localhost`) basta con registrarse. Desde otro equipo de la red, Confluo pide el **código de configuración** que muestra el servidor al arrancar (`[setup] … XXXX-XXXX-XXXX-XXXX`, también en `DATA_DIR/.setup-code`). Así nadie de la red puede adelantarse y quedarse con tu servidor.
+1. Con los paquetes de Linux, ábrelo desde el menú de aplicaciones o con `confluo`: entra directamente, sin cuentas. Con Docker, con `npm start` o con el modo servidor, crea la primera cuenta, que será la del administrador. Desde el propio equipo (`localhost`) basta con registrarse. Desde otro equipo de la red, Confluo pide el **código de configuración** que muestra el servidor al arrancar (`[setup] … XXXX-XXXX-XXXX-XXXX`, también en `DATA_DIR/.setup-code`). Así nadie de la red puede adelantarse y quedarse con tu servidor.
 2. **Almacenamiento** → añade un *Disco local*, un bucket *S3*, un servidor *WebDAV* o conecta *Google Drive*.
 3. Elige cómo repartir las subidas en **¿Dónde se guarda cada archivo?**
 4. Sube archivos (botón, arrastrar o carpeta completa) y compártelos con clic derecho → **Compartir**.
@@ -169,17 +175,20 @@ Las pruebas automáticas (`.github/workflows/ci.yml`) se ejecutan en Linux, macO
 No hace falta crear nada en Google Cloud. Confluo usa **[rclone](https://rclone.org)**, un programa libre que ya tiene su propio acceso aprobado por Google. Los paquetes de Linux ya lo traen (rclone 1.76.1). Si usas Confluo con Node.js (en Linux, macOS o Windows), instala rclone 1.60 o superior en ese equipo: `sudo dnf install rclone`, `sudo apt install rclone` (el de Ubuntu 22.04 es demasiado antiguo: usa el instalador de https://rclone.org/install/), `sudo pacman -S rclone`, `brew install rclone` o `winget install Rclone.Rclone`.
 
 1. Abre Confluo **en el mismo equipo** donde corre (con los paquetes de Linux: `confluo` o el menú de aplicaciones).
-2. Pulsa **Continuar con Google**. Se abre la página de Google: elige tu cuenta y acepta. Confluo crea tu usuario y conecta ese Google Drive a tu almacenamiento.
-3. En **Almacenamiento → Google Drive** conecta hasta 3 cuentas más (máximo 4, se cambia con `MAX_GOOGLE_ACCOUNTS`). Entrar con cualquiera de ellas abre tu mismo usuario.
+2. Ve a **Almacenamiento** y pulsa el botón **Google Drive**. Se abre la página de Google: elige tu cuenta y da permiso para que Confluo use tu Drive. Es solo una conexión de almacenamiento: no inicias sesión en Confluo con Google.
+3. Conecta así hasta 4 cuentas (se cambia con `MAX_GOOGLE_ACCOUNTS`): sus GB se suman.
 4. Usa **Pasar desde Google Drive** para traer los archivos que ya tienes en esas cuentas.
 
+En el modo servidor, para otros equipos de la red, también se puede entrar con **Continuar con Google**: crea tu usuario y conecta ese Drive.
+
 Cómo se protege:
-- Google responde a `127.0.0.1` del propio equipo, así que **solo se puede iniciar sesión con Google desde ese equipo**. Nadie en la red puede iniciar un acceso ni engañarte para que lo apruebes.
+- Google responde a `127.0.0.1` del propio equipo, así que **solo se puede conectar Google desde ese equipo**. Nadie en la red puede iniciar una conexión ni engañarte para que la apruebes.
+- Confluo habla con Google a través de rclone, siempre por **HTTPS**.
 - El token de Google se guarda **cifrado** en la base de datos de Confluo y solo llega a rclone por variables de entorno: nunca en la línea de órdenes ni en archivos de configuración.
 - Todo lo que llega a Google va **cifrado** con nombres aleatorios (`…-confluo.bin`): Google no ve ni el contenido ni los nombres de tus archivos.
 - Recomendado: activa el **cifrado de disco** (LUKS: la opción de cifrar el disco al instalar Fedora, Ubuntu, Debian o Arch) para proteger también la base de datos y `ENCRYPTION_KEY` si te roban el equipo.
 
-Límite: rclone comparte su acceso de Google con todos sus usuarios, y Google limita cuántas peticiones acepta. Si mueves miles de archivos puede ir más lento. Para un uso intensivo, o para entrar con Google desde otros equipos, usa una app de Google propia (abajo).
+Límite: rclone comparte su acceso de Google con todos sus usuarios, y Google limita cuántas peticiones acepta. Si mueves miles de archivos puede ir más lento. Para un uso intensivo, o para conectar Google desde otros equipos, usa una app de Google propia (abajo).
 
 ### Google Drive con una app de Google propia (opcional)
 1. En Google Cloud Console crea un proyecto, habilita **Google Drive API** y configura la pantalla de consentimiento (ámbitos `drive`, `userinfo.email`, `userinfo.profile`).
@@ -195,6 +204,7 @@ Límite: rclone comparte su acceso de Google con todos sus usuarios, y Google li
 | `PORT` / `HOST` | `8080` / `0.0.0.0` | Dónde escucha el servidor. |
 | `DATA_DIR` | `./data` | Base de datos SQLite, volúmenes locales y secretos generados. |
 | `SESSION_SECRET`, `ENCRYPTION_KEY` | generados | ≥ 32 caracteres. Si faltan se generan una vez y se guardan en `DATA_DIR`. |
+| `LOCAL_MODE` | `0` (`1` en el modo escritorio de los paquetes) | `1`: sin inicio de sesión, solo desde este equipo y solo para el usuario del sistema que ejecuta Confluo (en Linux se comprueba al abrirlo). Solo vale con un `HOST` de loopback (`127.0.0.1`, `::1`, `localhost`); con otro, se ignora con un aviso y Confluo pide cuentas. |
 | `REGISTRATION` | `approval` | `approval`: el administrador aprueba cada cuenta nueva · `open` · `closed`. La primera cuenta siempre puede crearse (desde otro equipo, con el código de configuración). |
 | `ENCRYPT_FILES` | `true` | Cifra el contenido (AES-256-GCM) antes de enviarlo a cualquier proveedor. |
 | `SESSION_DAYS` / `SESSION_MAX_DAYS` | `30` / `90` | Caducidad por inactividad y caducidad absoluta de las sesiones. |
@@ -211,6 +221,7 @@ Cambiar el rol de un usuario desde la terminal: `npm run user:role -w server -- 
 
 ## Seguridad
 
+- **Sin inicio de sesión, pero solo para ti:** en el modo escritorio no hay contraseñas. El lanzador entrega al navegador una clave de un solo uso (32 bytes aleatorios) que solo tu usuario puede leer (`.local-key`, permisos 600); se gasta al usarla y cambia en cada arranque, y los intentos fallidos se limitan por usuario del sistema. Confluo solo la acepta si la conexión viene del propio equipo, sin proxies, con un nombre de equipo válido y, en Linux, de tu mismo usuario del sistema: otro usuario del equipo no puede entrar aunque vea la dirección. Si Confluo se abre a la red (`HOST=0.0.0.0`), vuelve a pedir cuentas.
 - **Cifrado de contenido:** cada archivo se cifra en el servidor con su propia clave (AES-256-GCM, en bloques de 64 KiB autenticados) antes de llegar a Google Drive, S3, WebDAV o al disco. Los proveedores solo ven datos ilegibles con **nombres aleatorios**, y cualquier manipulación se detecta. **Guarda `ENCRYPTION_KEY` fuera del servidor: sin ella no se pueden recuperar los archivos.**
 - **Verificación en dos pasos** (TOTP: Google Authenticator, Authy…) con 10 códigos de recuperación de un solo uso.
 - **Aprobación de cuentas nuevas** por el administrador; las cuentas se pueden desactivar al instante.
@@ -218,8 +229,8 @@ Cambiar el rol de un usuario desde la terminal: `npm run user:role -w server -- 
 - **Solo responde a sus propios nombres** (localhost, IP, nombre del equipo, `PUBLIC_URL`, `ALLOWED_HOSTS`): una web maliciosa no puede apuntar su dominio a tu equipo y usar Confluo desde tu navegador (DNS rebinding).
 - **«Confirma que eres tú»:** crear API keys, activar la verificación en dos pasos, enlazar otra cuenta de Google, poner contraseña a una cuenta de Google y las acciones de administración piden la contraseña (o un código) si la sesión tiene más de 15 minutos. Una sesión olvidada abierta no se puede convertir en acceso permanente.
 - Contraseñas robustas obligatorias con hash scrypt según OWASP, límites contra fuerza bruta (también contra botnets y cambios de IPv6), sesiones con caducidad absoluta, protección SSRF y contra DNS rebinding hacia los proveedores, CSP estricta.
-- Google sin Google Cloud: inicio de sesión **solo desde el propio equipo**, token de Google cifrado y fuera de la línea de órdenes, y un número máximo de procesos de rclone a la vez, repartidos de forma justa entre personas.
-- Informe completo en [`SECURITY-REPORT.md`](SECURITY-REPORT.md). Las 97 pruebas (`npm test`) incluyen 67 ataques automatizados y 5 pruebas de seguridad de la conexión con Google.
+- Google sin Google Cloud: conexión **solo desde el propio equipo** y por HTTPS, token de Google cifrado y fuera de la línea de órdenes, y un número máximo de procesos de rclone a la vez, repartidos de forma justa entre personas.
+- Informe completo en [`SECURITY-REPORT.md`](SECURITY-REPORT.md). Las 108 pruebas (`npm test`) incluyen 67 ataques automatizados, 5 pruebas de seguridad de la conexión con Google y 11 del modo sin inicio de sesión.
 
 ## API
 
@@ -257,7 +268,7 @@ Añadir un proveedor nuevo consiste en implementar `StorageDriver` (`upload`, `d
 ## Pruebas
 
 ```bash
-npm test               # 97 pruebas: 18 de la API, 67 ataques de seguridad y 12 de Google Drive (con un rclone simulado)
+npm test               # 108 pruebas: 18 de la API, 67 ataques de seguridad, 12 de Google Drive (con un rclone simulado) y 11 del modo sin inicio de sesión
 npm run typecheck
 packaging/test/run.sh  # instala los paquetes de dist/ en contenedores limpios de 8 distribuciones y los prueba
 ```
