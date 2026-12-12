@@ -1,8 +1,10 @@
-# Paquete RPM de Confluo. Se construye con packaging/fedora/build.sh, que prepara
-# el árbol precompilado (servidor empaquetado + web + runtime de Node) en Source0.
+# Paquete RPM de Confluo. Se construye con packaging/build.sh, que prepara el árbol
+# precompilado (servidor empaquetado + web + Node.js + rclone) en Source0.
 %global debug_package %{nil}
 %global __os_install_post %{nil}
 %global _build_id_links none
+# Licencias en /usr/share/licenses/confluo, como en Fedora, aunque se construya en otra distribución.
+%global _docdir_fmt %{name}
 %global __requires_exclude_from ^/opt/confluo/.*$
 %global __provides_exclude_from ^/opt/confluo/.*$
 
@@ -16,10 +18,12 @@ Source0:        confluo-%{version}-linux-%{confluo_arch}.tar.gz
 ExclusiveArch:  %{rpm_arch}
 AutoReqProv:    no
 
-Requires:       glibc
+# Lo que necesitan el Node.js y el rclone incluidos (rclone es estático).
+Requires:       glibc >= 2.28
+Requires:       libstdc++
+Requires:       libgcc
 Requires:       bash
 Requires(pre):  shadow-utils
-Recommends:     rclone
 Recommends:     xdg-utils
 Recommends:     curl
 Suggests:       libnotify
@@ -32,7 +36,8 @@ compartidos con contraseña.
 
 Se puede usar como aplicación de escritorio (comando "confluo" o el menú de
 aplicaciones) o como servicio del sistema (systemctl enable --now confluo).
-Incluye su propio runtime de Node.js, así que no necesita dependencias extra.
+Incluye su propio Node.js y rclone (para Google Drive sin Google Cloud), así
+que no necesita dependencias extra.
 
 %prep
 %setup -q -n confluo-%{version}
@@ -47,13 +52,20 @@ mkdir -p %{buildroot}%{_bindir}
 ln -s ../../opt/confluo/bin/confluo %{buildroot}%{_bindir}/confluo
 install -Dm0644 packaging/confluo.service  %{buildroot}/usr/lib/systemd/system/confluo.service
 install -Dm0644 packaging/confluo.sysusers %{buildroot}/usr/lib/sysusers.d/confluo.conf
+install -Dm0644 packaging/confluo.tmpfiles %{buildroot}/usr/lib/tmpfiles.d/confluo.conf
 install -Dm0600 packaging/confluo.env      %{buildroot}%{_sysconfdir}/confluo/confluo.env
 install -Dm0644 packaging/confluo.desktop  %{buildroot}%{_datadir}/applications/confluo.desktop
 install -Dm0644 packaging/confluo.svg      %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/confluo.svg
 install -Dm0644 packaging/firewalld-confluo.xml %{buildroot}%{_prefix}/lib/firewalld/services/confluo.xml
+install -Dm0644 packaging/confluo.1        %{buildroot}%{_mandir}/man1/confluo.1
+gzip -9n %{buildroot}%{_mandir}/man1/confluo.1
 install -dm0700 %{buildroot}/var/lib/confluo
 
 %pre
+# El usuario del servicio, tal como lo describe sysusers.d (o con useradd si no hay systemd).
+if ! getent passwd confluo >/dev/null && command -v systemd-sysusers >/dev/null 2>&1; then
+  echo 'u confluo - "Confluo" /var/lib/confluo /usr/sbin/nologin' | systemd-sysusers - >/dev/null 2>&1 || :
+fi
 getent group confluo >/dev/null || groupadd -r confluo
 getent passwd confluo >/dev/null || useradd -r -g confluo -d /var/lib/confluo -s /usr/sbin/nologin -c "Confluo" confluo
 exit 0
@@ -84,20 +96,22 @@ command -v update-desktop-database >/dev/null && update-desktop-database -q %{_d
 exit 0
 
 %files
-%license opt/confluo/LICENSE
+%license opt/confluo/LICENSE opt/confluo/runtime/LICENSE.node opt/confluo/runtime/LICENSE.rclone
 /opt/confluo
 %{_bindir}/confluo
 /usr/lib/systemd/system/confluo.service
 /usr/lib/sysusers.d/confluo.conf
+/usr/lib/tmpfiles.d/confluo.conf
 %dir %attr(0700,root,root) %{_sysconfdir}/confluo
 %config(noreplace) %attr(0600,root,root) %{_sysconfdir}/confluo/confluo.env
 %{_datadir}/applications/confluo.desktop
 %{_datadir}/icons/hicolor/scalable/apps/confluo.svg
 %{_prefix}/lib/firewalld/services/confluo.xml
+%{_mandir}/man1/confluo.1.gz
 %dir %attr(0700,confluo,confluo) /var/lib/confluo
 
 %changelog
-* Mon Dec 07 2026 Confluo <confluo@localhost> - 1.2.1-1
+* Sat Dec 12 2026 Yesid-cib <365786532+Yesid-cib@users.noreply.github.com> - 1.2.1-1
 - Seguridad (ronda 5): solo responde a sus propios nombres (protección contra DNS rebinding).
 - El primer administrador necesita un código de configuración si se crea desde otro equipo.
 - Las acciones delicadas piden confirmar la identidad si la sesión tiene más de 15 minutos.
@@ -108,12 +122,16 @@ exit 0
 - Enlaces con contraseña: tras un intento fallido, la contraseña correcta ya abre el archivo.
 - Actividad: las confirmaciones de identidad, la verificación en dos pasos y la administración
   se muestran con texto legible.
+- Incluye rclone 1.76.1 (compilado desde su código verificado): Google Drive funciona igual en
+  Fedora, Ubuntu, Debian y Arch, sin depender del rclone de cada distribución.
+- Nuevos paquetes para Ubuntu/Debian (.deb) y Arch Linux; perfil de ufw además del de firewalld
+  y página de manual (man confluo).
 
-* Mon Dec 07 2026 Confluo <confluo@localhost> - 1.2.0-1
+* Mon Dec 07 2026 Yesid-cib <365786532+Yesid-cib@users.noreply.github.com> - 1.2.0-1
 - Google Drive sin proyecto de Google Cloud (a través de rclone), hasta 4 cuentas de Google.
 - "Pasar desde Google Drive": copia o mueve archivos y carpetas a Confluo.
 - Los proveedores solo ven nombres aleatorios de los archivos cifrados.
 - Aspecto nuevo más minimalista, con efectos en los botones y un modo oscuro revisado.
 
-* Sun Dec 06 2026 Confluo <confluo@localhost> - 1.1.0-1
+* Sun Dec 06 2026 Yesid-cib <365786532+Yesid-cib@users.noreply.github.com> - 1.1.0-1
 - Primer paquete para Fedora: aplicación de escritorio y servicio systemd.

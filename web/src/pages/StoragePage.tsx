@@ -55,7 +55,7 @@ export function StoragePage() {
   const googleMode = server?.googleLogin ? 'oauth' : server?.googleLocal && server?.onDevice ? 'device' : null
   const googleWhyNot = googleFull ? t('Ya tienes {n} cuentas de Google enlazadas, que es el máximo.', { n: maxGoogle })
     : googleMode ? ''
-      : !server?.googleLocal ? t('Instala rclone en el equipo de Confluo para conectar Google sin Google Cloud: sudo dnf install rclone')
+      : !server?.googleLocal ? t('Instala rclone en el equipo de Confluo para conectar Google sin Google Cloud (https://rclone.org/install/)')
         : t('Conecta Google desde el propio equipo donde corre Confluo')
   // Linking a Google account is a sensitive action: confirm who you are first (if the sign-in is old),
   // then leave for Google.

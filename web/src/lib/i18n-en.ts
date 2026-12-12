@@ -488,7 +488,7 @@ export const en: Record<string, string> = {
   "ábrela aquí": "open it here",
   "Tu Google Drive se conecta solo a tu almacenamiento.": "Your Google Drive joins your storage automatically.",
   "o con tu correo": "or with your email",
-  "Instala rclone en el equipo de Confluo para conectar Google sin Google Cloud: sudo dnf install rclone": "Install rclone on the Confluo computer to connect Google without Google Cloud: sudo dnf install rclone",
+  "Instala rclone en el equipo de Confluo para conectar Google sin Google Cloud (https://rclone.org/install/)": "Install rclone on the Confluo computer to connect Google without Google Cloud (https://rclone.org/install/)",
   "Conecta Google desde el propio equipo donde corre Confluo": "Connect Google from the computer that runs Confluo",
   "1 documento de Google se quedó en Drive (se convirtió, no se movió).": "1 Google document stayed in Drive (it was converted, not moved).",
   "Escribe el código de configuración correcto para crear la primera cuenta.": "Enter the correct setup code to create the first account.",

@@ -1,0 +1,20 @@
+Package: confluo
+Version: @VERSION@-1
+Architecture: @DEB_ARCH@
+Maintainer: Yesid-cib <365786532+Yesid-cib@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: libc6 (>= 2.28), libstdc++6 (>= 5.2), libgcc-s1 | libgcc1, passwd
+Recommends: xdg-utils, curl
+Suggests: libnotify-bin, ufw | firewalld
+Section: net
+Priority: optional
+Homepage: https://github.com/Yesid-cib/confluo
+Description: une varias cuentas de almacenamiento en un solo drive autoalojado
+ Confluo une Google Drive, S3, WebDAV y discos locales en un solo drive con
+ interfaz web: orden alfabético, etiqueta de cuenta y hora en cada archivo,
+ cifrado AES-256-GCM de los archivos, verificación en dos pasos y enlaces
+ compartidos con contraseña.
+ .
+ Se usa como aplicación de escritorio (orden "confluo" o el menú de
+ aplicaciones) o como servicio del sistema (systemctl enable --now confluo).
+ Incluye su propio Node.js y rclone, así que no necesita nada más.

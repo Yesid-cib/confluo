@@ -1,0 +1,2 @@
+# Carpeta de datos del servicio del sistema: solo la puede leer el usuario confluo.
+d /var/lib/confluo 0700 confluo confluo -

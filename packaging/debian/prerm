@@ -1,0 +1,7 @@
+#!/bin/sh
+# Al desinstalar, para y desactiva el servicio del sistema (en una actualización lo deja en marcha).
+set -e
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  systemctl --no-reload disable --now confluo.service >/dev/null 2>&1 || true
+fi
+exit 0

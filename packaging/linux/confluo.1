@@ -1,0 +1,140 @@
+.\" -*- coding: UTF-8 -*-
+.\" Página de manual de Confluo (man confluo).
+.TH CONFLUO 1 "diciembre de 2026" "Confluo 1.2.1" "Órdenes de usuario"
+.SH NOMBRE
+confluo \- une varias cuentas de almacenamiento en un solo drive autoalojado
+.SH SINOPSIS
+.B confluo
+.RI [ orden ]
+.br
+.B confluo set\-role
+.I correo
+.BR admin | user
+.RB [ \-\-system ]
+.SH DESCRIPCIÓN
+.B Confluo
+une Google Drive, S3, WebDAV y discos locales en un solo drive con interfaz
+web: orden alfabético, etiqueta de cuenta y hora en cada archivo, cifrado
+AES\-256\-GCM de los archivos, verificación en dos pasos y enlaces compartidos
+con contraseña.
+.PP
+Se usa de dos maneras:
+.TP
+.B Modo escritorio
+La orden
+.B confluo
+arranca Confluo para tu usuario en segundo plano y lo abre en el navegador, en
+.IR http://localhost:8484 .
+Solo se puede entrar desde este equipo. Los datos se guardan en
+.IR ~/.local/share/confluo .
+.TP
+.B Modo servidor
+El servicio del sistema
+.B confluo.service
+atiende a toda la red en el puerto 8080 con el usuario del sistema
+.BR confluo ,
+sin privilegios. Se activa con
+.BR "sudo systemctl enable \-\-now confluo" .
+Sus datos se guardan en
+.IR /var/lib/confluo .
+.PP
+Google Drive funciona sin proyecto de Google Cloud gracias a rclone, que viene
+incluido: pulsa «Continuar con Google» en el mismo equipo donde corre Confluo.
+.SH ÓRDENES
+.TP
+.BR open " (o ninguna orden)"
+Arranca Confluo en segundo plano, si no estaba en marcha, y lo abre en el
+navegador. Si el servicio del sistema está activo, abre ese.
+.TP
+.B start
+Arranca en segundo plano sin abrir el navegador.
+.TP
+.BR stop ", " restart
+Detiene o reinicia el Confluo de tu usuario.
+.TP
+.B status
+Dice si está en marcha, en qué dirección y dónde guarda los datos.
+.TP
+.B logs
+Muestra el registro y lo sigue (Ctrl+C para salir).
+.TP
+.B serve
+Arranca en primer plano; sirve para buscar errores.
+.TP
+\fBset\-role\fR \fIcorreo\fR \fBadmin\fR|\fBuser\fR [\fB\-\-system\fR]
+Cambia el rol de una cuenta. Con
+.B \-\-system
+(y sudo) cambia una cuenta del servicio del sistema.
+.TP
+.B version
+Muestra las versiones de Confluo, del Node.js y del rclone incluidos.
+.TP
+.B help
+Muestra la ayuda.
+.SH ARCHIVOS
+.TP
+.I ~/.config/confluo/confluo.env
+Configuración del modo escritorio: puerto, registro de cuentas, Google…
+.TP
+.I ~/.local/share/confluo
+Datos del modo escritorio.
+.TP
+.I ~/.local/state/confluo/confluo.log
+Registro del modo escritorio.
+.TP
+.I /etc/confluo/confluo.env
+Configuración del servicio del sistema; solo la lee root. Tras cambiarla:
+.BR "sudo systemctl restart confluo" .
+.TP
+.I /var/lib/confluo
+Datos del servicio del sistema. Guarda una copia de
+.IR /var/lib/confluo/.encryption_key :
+sin ella no se pueden leer los archivos cifrados.
+.TP
+.I /opt/confluo
+El programa, con su propio Node.js y rclone.
+.PP
+Desinstalar Confluo nunca borra los datos.
+.SH ENTORNO
+.TP
+.BR CONFLUO_PORT ", " CONFLUO_HOST
+Puerto y dirección del modo escritorio (por defecto 8484 y 127.0.0.1).
+.TP
+.B CONFLUO_DATA
+Otra carpeta de datos para el modo escritorio.
+.TP
+.B RCLONE_BIN
+Usar otro rclone en vez del incluido.
+.PP
+El resto de opciones (PUBLIC_URL, REGISTRATION, ENCRYPT_FILES,
+MAX_GOOGLE_ACCOUNTS…) están explicadas en los archivos confluo.env.
+.SH EJEMPLOS
+Abrir Confluo en el navegador:
+.PP
+.RS
+.B confluo
+.RE
+.PP
+Usarlo como drive de toda la casa u oficina, y abrir el puerto en el
+cortafuegos (firewalld en Fedora, ufw en Ubuntu):
+.PP
+.RS
+.nf
+.B sudo systemctl enable \-\-now confluo
+.B sudo firewall\-cmd \-\-permanent \-\-add\-service=confluo
+.B sudo firewall\-cmd \-\-reload
+.B sudo ufw allow Confluo
+.fi
+.RE
+.PP
+Ver el código de configuración que pide la primera cuenta del servicio si se
+crea desde otro equipo:
+.PP
+.RS
+.B sudo journalctl \-u confluo | grep setup
+.RE
+.SH VÉASE TAMBIÉN
+.BR systemctl (1),
+.BR journalctl (1)
+.PP
+https://github.com/Yesid\-cib/confluo

@@ -1,0 +1,23 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Confluo
+Upstream-Contact: https://github.com/Yesid-cib/confluo/issues
+Source: https://github.com/Yesid-cib/confluo
+
+Files: *
+Copyright: 2026 Yesid-cib
+License: Apache-2.0
+ Licensed under the Apache License, Version 2.0. The full text is in
+ /opt/confluo/LICENSE and, on Debian systems, in
+ /usr/share/common-licenses/Apache-2.0.
+Comment: The licenses of the libraries bundled into the server are listed in
+ /opt/confluo/server/index.js.LEGAL.txt.
+
+Files: opt/confluo/runtime/bin/node
+Copyright: Node.js contributors and other copyright holders
+License: MIT and others
+ See /opt/confluo/runtime/LICENSE.node for the full list.
+
+Files: opt/confluo/runtime/bin/rclone
+Copyright: 2012 Nick Craig-Wood and the rclone contributors
+License: MIT
+ See /opt/confluo/runtime/LICENSE.rclone.

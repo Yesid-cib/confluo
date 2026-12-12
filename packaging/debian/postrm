@@ -1,0 +1,10 @@
+#!/bin/sh
+# Los datos nunca se borran solos: pueden ser la única copia de tus archivos.
+set -e
+if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
+if [ "$1" = purge ]; then
+  rmdir /etc/confluo 2>/dev/null || true
+  echo "Tus datos siguen en /var/lib/confluo (servicio) y en ~/.local/share/confluo (escritorio)."
+  echo "Bórralos a mano solo si ya no los necesitas."
+fi
+exit 0

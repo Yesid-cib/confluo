@@ -1,6 +1,6 @@
 # Informe de seguridad — Confluo
 
-**Fecha:** 6–7 de diciembre de 2026 (cinco rondas) · **Alcance:** servidor (`server/`), interfaz web (`web/`) y dependencias.
+**Fecha:** 6–12 de diciembre de 2026 (cinco rondas y los paquetes de Linux) · **Alcance:** servidor (`server/`), interfaz web (`web/`), dependencias y paquetes de Linux (`packaging/`).
 **Método:** revisión manual del código y pruebas de ataque automatizadas.
 
 Cada vulnerabilidad se reprodujo **antes** de corregirla con un test que intenta el ataque (`server/test/security.test.ts`). El test solo pasa si el ataque queda bloqueado.
@@ -15,6 +15,7 @@ Cada vulnerabilidad se reprodujo **antes** de corregirla con un test que intenta
 | Pruebas funcionales (`api.test.ts`) | 18 / 18 | 18 / 18 (sin regresiones) |
 | `npm audit` | 3 avisos (moderados) | **0 vulnerabilidades** |
 | Errores en consola del navegador (con la nueva CSP) | — | 0 |
+| Paquetes de Linux (`packaging/test/run.sh`, 8 distribuciones y el portable) | — | **0 fallos** en 9 instalaciones limpias · lintian: 0 errores, 0 avisos |
 
 ## Vulnerabilidades encontradas y parchadas
 
@@ -97,7 +98,7 @@ La versión 1.2.0 conecta Google Drive a través de **rclone**, sin proyecto de 
 Riesgos que quedan:
 - **El acceso de rclone a Google es compartido** por todos los usuarios de rclone y Google lo limita. Con muchas operaciones puede ir lento. No es un riesgo de seguridad, pero para un uso intensivo conviene una app de Google propia.
 - **Equipos con varios usuarios del sistema:** cualquiera que tenga sesión en el mismo equipo cuenta como «local» y puede iniciar un acceso con Google. Nunca abras un enlace `http://127.0.0.1:53682/…` que te haya enviado otra persona.
-- **Quien controle el equipo controla la cuenta.** Si el equipo es el servidor, activa el **cifrado de disco** (LUKS en Fedora) y una contraseña de sesión: así protegen la base de datos, los tokens y `ENCRYPTION_KEY` aunque roben el equipo.
+- **Quien controle el equipo controla la cuenta.** Si el equipo es el servidor, activa el **cifrado de disco** (LUKS, en cualquier distribución) y una contraseña de sesión: así protegen la base de datos, los tokens y `ENCRYPTION_KEY` aunque roben el equipo.
 
 ## Ronda 5: atacar como lo haría alguien de fuera (versión 1.2.1)
 
@@ -147,6 +148,34 @@ Riesgos que quedan tras la ronda 5:
 - **Proxy inverso en el mismo equipo** (nginx, Caddy…): debe enviar `X-Forwarded-For` (lo hacen por defecto, salvo nginx sin configurar). Sin esa cabecera, Confluo no distingue sus peticiones de las del propio equipo. Como red de seguridad, las peticiones HTTP/1.0, que es lo que nginx usa por defecto hacia el backend, nunca cuentan como locales.
 - **Los nombres de la red local** que no sean una IP, el nombre del equipo ni `PUBLIC_URL` (por ejemplo `nas.lan`) hay que añadirlos a `ALLOWED_HOSTS`; si no, Confluo responde 421 y explica cómo hacerlo.
 
+## Paquetes de Linux (versión 1.2.1)
+
+Los paquetes para Fedora, Ubuntu/Debian y Arch llevan dos programas de terceros además de Confluo. Así se comprueba de dónde viene cada pieza:
+
+| Pieza | Origen | Comprobación |
+|---|---|---|
+| Node.js 22.23.5 | Binario oficial de nodejs.org | SHA-256 contra el `SHASUMS256.txt` de nodejs.org antes de empaquetarlo. Va sin modificar. |
+| rclone 1.76.1 | Compilado desde su código con Go | Cada módulo se verifica con **sum.golang.org**, el registro público de sumas de Go. Binario estático (`CGO_ENABLED=0`, `-trimpath`). Sin Go, se usa el binario oficial de rclone.org, comprobado con su `SHA256SUMS`. |
+| Confluo | Este repositorio | Construcción **reproducible**: dos construcciones seguidas dieron el mismo SHA-256 en los seis archivos publicados. Cualquiera puede reconstruirlos y compararlos con `SHA256SUMS`. |
+
+rclone va incluido porque algunas distribuciones traen uno demasiado antiguo (Ubuntu 22.04: 1.53). Así Google Drive funciona igual en todas y no depende de cada distribución. `RCLONE_BIN` permite usar otro.
+
+Cómo queda instalado:
+- El servicio corre como el usuario de sistema `confluo`, sin shell ni privilegios, dentro del aislamiento de systemd (`ProtectSystem=strict`, sin capacidades, `NoNewPrivileges`, filtro de llamadas al sistema…). Solo puede escribir en `/var/lib/confluo`.
+- `/etc/confluo` (700) y `confluo.env` (600) solo los lee root, porque pueden contener secretos. La base de datos, las claves y el código de configuración se crean con permisos 600 (`UMask=0077`).
+- El modo escritorio solo escucha en `127.0.0.1`. Desinstalar nunca borra los datos.
+
+**Pruebas de los paquetes** (`packaging/test/run.sh`). Cada paquete se instala en un contenedor limpio y sin red de Fedora 43 y 45, Ubuntu 22.04, 24.04 y 26.04, Debian 12 y 13 y Arch Linux, más el portable en Debian 12. En cada uno se hacen entre 52 y 53 comprobaciones, con **0 fallos**:
+- integridad de lo instalado (`rpm -V`, `dpkg --verify`, `pacman -Qkk`) y permisos;
+- que el servicio no corra como root;
+- que el archivo subido quede cifrado en el disco y se descargue intacto;
+- «Continuar con Google» con el rclone incluido;
+- reinstalación y desinstalación, conservando los datos.
+
+En Ubuntu 24.04 también se probó la instalación con `apt` y se pasó **lintian**, el revisor de paquetes de Debian: 0 errores y 0 avisos. Hay excepciones documentadas en el paquete: el programa va en `/opt`, Node.js y rclone van sin modificar y la configuración tiene permisos estrictos. `systemd-analyze verify` no da avisos.
+
+Estas pruebas encontraron un fallo: `confluo version` no mostraba nada 1 de cada 200 veces. Una tubería con `head` cortaba a rclone y `pipefail` cerraba el lanzador en silencio. Se corrigió sin tuberías, y la prueba ahora lo repite 300 veces.
+
 ## Controles verificados (ya eran correctos)
 
 - **IDOR:** un usuario no puede leer, descargar, renombrar, borrar, comprimir, compartir ni sincronizar archivos o cuentas de otro (devuelve 404/403).
@@ -168,10 +197,12 @@ Riesgos que quedan tras la ronda 5:
 7. **Los administradores** pueden apuntar cuentas a la red interna (por ejemplo, un MinIO local) a propósito.
 8. **Despliega siempre detrás de HTTPS** (`PUBLIC_URL=https://…`) para activar cookies `Secure` y HSTS.
 9. **Primer arranque:** crea la cuenta de administrador nada más instalar. El código de configuración solo aparece en el registro del servidor y en `DATA_DIR/.setup-code`; no lo compartas.
+10. **Los paquetes no llevan firma OpenPGP.** Su integridad se apoya en el HTTPS de GitHub y en `SHA256SUMS`, así que compruébalos con `sha256sum -c SHA256SUMS --ignore-missing`. Quien controlara la cuenta de GitHub podría cambiar a la vez los paquetes y las sumas. Como la construcción es reproducible, se puede verificar reconstruyéndolos desde el código.
 
 ## Cómo repetir la prueba
 
 ```bash
 npm test          # 97 pruebas: 18 funcionales, 67 de seguridad y 12 de Google Drive (5 de ellas de seguridad)
 npm audit         # 0 vulnerabilidades
+packaging/build.sh && packaging/arch/build-in-container.sh && packaging/test/run.sh   # paquetes de Linux
 ```

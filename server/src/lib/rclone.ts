@@ -6,6 +6,8 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
 import { Readable } from 'node:stream'
 import { HttpError } from './http.js'
 
@@ -13,8 +15,18 @@ export const RCLONE_REMOTE = 'confluog'
 /** Same Google account, but rooted at "Shared with me". */
 export const RCLONE_SHARED = 'confluos'
 
+let bundled: string | null | undefined
+/**
+ * Which rclone to run: RCLONE_BIN if set; otherwise the one the Linux packages ship next to their
+ * Node runtime (a tested version, whatever the distribution offers); otherwise `rclone` from the PATH.
+ */
 export function rcloneBin() {
-  return process.env.RCLONE_BIN || 'rclone'
+  if (process.env.RCLONE_BIN) return process.env.RCLONE_BIN
+  if (bundled === undefined) {
+    const candidate = path.join(path.dirname(process.execPath), process.platform === 'win32' ? 'rclone.exe' : 'rclone')
+    bundled = fs.existsSync(candidate) ? candidate : null
+  }
+  return bundled ?? 'rclone'
 }
 
 let available: boolean | null = null

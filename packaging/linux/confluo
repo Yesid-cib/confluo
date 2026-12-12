@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Confluo — lanzador para Linux (Fedora y otras distribuciones).
+# Confluo — lanzador para Linux (Fedora, Ubuntu, Debian, Arch y otras distribuciones con systemd).
 #   confluo              abre Confluo en el navegador (arranca el servidor si hace falta)
 #   confluo start|stop|restart|status|logs|serve|set-role|version|help
 set -euo pipefail
@@ -12,6 +12,9 @@ NODE="$APP/runtime/bin/node"
 [ -n "$NODE" ] || { echo "confluo: no se encontró Node.js en $APP/runtime" >&2; exit 1; }
 SERVER="$APP/server/index.js"
 VERSION="$(cat "$APP/VERSION" 2>/dev/null || echo desconocida)"
+# rclone (Google Drive sin Google Cloud): el incluido junto a Node.js, salvo que RCLONE_BIN diga otro.
+RCLONE="${RCLONE_BIN:-}"
+[ -n "$RCLONE" ] || { [ -x "$APP/runtime/bin/rclone" ] && RCLONE="$APP/runtime/bin/rclone"; } || RCLONE="$(command -v rclone || true)"
 
 # ---- Modo usuario: datos en tu carpeta personal, solo accesible desde este equipo ----
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -41,9 +44,9 @@ write_default_user_conf() {
 # Configuración de Confluo para ${USER:-$(id -un)} (modo escritorio). Se lee al arrancar.
 # Cambia el puerto si 8484 está ocupado:
 # PORT=8484
-# Para que otros equipos de tu red entren, usa HOST=0.0.0.0 y abre el puerto en firewalld.
+# Para que otros equipos de tu red entren, usa HOST=0.0.0.0 y abre el puerto en el cortafuegos.
 # HOST=127.0.0.1
-# Google Drive funciona sin Google Cloud gracias a rclone: pulsa "Continuar con Google".
+# Google Drive funciona sin Google Cloud gracias a rclone (incluido): pulsa "Continuar con Google".
 # Cuántas cuentas de Google puedes enlazar (sus GB se suman):
 # MAX_GOOGLE_ACCOUNTS=4
 # App de Google propia (opcional, solo para entrar con Google desde otros equipos):
@@ -158,7 +161,11 @@ case "$cmd" in
     fi
     load_user_env; cd "$DATA_DIR"
     exec "$NODE" --disable-warning=ExperimentalWarning "$APP/server/cli/set-role.js" "$1" "$2" ;;
-  version|--version|-v) echo "Confluo $VERSION (Node $("$NODE" -v))" ;;
+  version|--version|-v)
+    # Sin tuberías: con pipefail, "| head -1" puede cortar a rclone a medias (SIGPIPE) y no mostrar nada.
+    RV=""
+    if [ -n "$RCLONE" ]; then RV="$("$RCLONE" version 2>/dev/null || true)"; RV="${RV%%$'\n'*}"; RV="${RV#rclone }"; fi
+    echo "Confluo $VERSION (Node $("$NODE" -v), rclone ${RV:-no encontrado})" ;;
   help|--help|-h) usage ;;
   *) usage; exit 1 ;;
 esac

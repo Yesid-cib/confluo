@@ -1,0 +1,22 @@
+# pacman crea el usuario confluo (sysusers.d) y su carpeta (tmpfiles.d) con sus propios hooks.
+post_install() {
+  echo "Confluo instalado. Ábrelo desde el menú de aplicaciones o con: confluo"
+  echo "Como servicio para toda la red: sudo systemctl enable --now confluo"
+}
+
+post_upgrade() {
+  # Si el servicio estaba en marcha, que use ya la versión nueva (los hooks de pacman recargan systemd
+  # después de este paso, así que se recarga aquí antes de reiniciar).
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl try-restart confluo.service >/dev/null 2>&1 || true
+  fi
+}
+
+pre_remove() {
+  if [ -d /run/systemd/system ]; then systemctl --no-reload disable --now confluo.service >/dev/null 2>&1 || true; fi
+}
+
+post_remove() {
+  echo "Tus datos siguen en /var/lib/confluo (servicio) y en ~/.local/share/confluo (escritorio)."
+}

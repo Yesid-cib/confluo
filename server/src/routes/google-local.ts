@@ -37,7 +37,7 @@ googleLocalRouter.post('/start', h(async (req, res) => {
   if (!isLoopback(req)) throw new HttpError(403, 'GOOGLE_LOCAL_ONLY', 'Google sign-in without Google Cloud only works on the device that runs Confluo')
   if (limiter.blocked(clientKey(req.ip))) throw tooMany()
   limiter.hit(clientKey(req.ip))
-  if (!rcloneAvailable()) throw new HttpError(400, 'RCLONE_MISSING', 'Install rclone on this device first (Fedora: sudo dnf install rclone)')
+  if (!rcloneAvailable()) throw new HttpError(400, 'RCLONE_MISSING', 'Install rclone on this device first (https://rclone.org/install/)')
   const flow = req.body?.flow === 'connect' ? 'connect' : req.body?.flow === 'reauth' ? 'reauth' : 'login'
   if (flow !== 'login' && !req.user) throw new HttpError(401, 'UNAUTHENTICATED', 'Sign in required')
   if (flow === 'connect') {

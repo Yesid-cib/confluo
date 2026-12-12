@@ -1,0 +1,21 @@
+#!/bin/sh
+# Ubuntu/Debian: crea el usuario del servicio y su carpeta de datos (no arranca nada por su cuenta).
+set -e
+if [ "$1" = configure ]; then
+  getent group confluo >/dev/null || groupadd --system confluo
+  getent passwd confluo >/dev/null || useradd --system --gid confluo --home-dir /var/lib/confluo \
+    --no-create-home --shell /usr/sbin/nologin --comment Confluo confluo
+  install -d -m 0700 -o confluo -g confluo /var/lib/confluo
+  chmod 0700 /etc/confluo
+  chmod 0600 /etc/confluo/confluo.env
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    # Actualización: si el servicio estaba en marcha, que use ya la versión nueva.
+    if [ -n "$2" ]; then systemctl try-restart confluo.service >/dev/null 2>&1 || true; fi
+  fi
+  if [ -z "$2" ]; then
+    echo "Confluo instalado. Ábrelo desde el menú de aplicaciones o con: confluo"
+    echo "Como servicio para toda la red: sudo systemctl enable --now confluo  (y: sudo ufw allow Confluo)"
+  fi
+fi
+exit 0

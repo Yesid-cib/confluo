@@ -1,0 +1,43 @@
+# Maintainer: Yesid-cib <365786532+Yesid-cib@users.noreply.github.com>
+# Paquete de Arch Linux a partir del paquete portable de cada versión, que ya trae su propio
+# Node.js y rclone. packaging/build.sh actualiza pkgver y la suma de abajo en cada versión.
+pkgname=confluo
+pkgver=1.2.1
+pkgrel=1
+pkgdesc='Une varias cuentas de almacenamiento en un solo drive autoalojado'
+arch=('x86_64')
+url='https://github.com/Yesid-cib/confluo'
+license=('Apache-2.0')
+depends=('glibc' 'gcc-libs' 'bash')
+optdepends=('xdg-utils: abrir Confluo en el navegador con la orden confluo'
+            'libnotify: avisos de escritorio'
+            'curl: comprobar más rápido que Confluo arrancó'
+            'ufw: abrir el puerto con "ufw allow Confluo"'
+            'firewalld: abrir el puerto con "firewall-cmd --add-service=confluo"')
+backup=('etc/confluo/confluo.env' 'etc/ufw/applications.d/confluo')
+install=confluo.install
+# Binarios oficiales tal cual: sin strip ni paquete de depuración.
+options=('!strip' '!debug')
+source_x86_64=("https://github.com/Yesid-cib/confluo/releases/download/v$pkgver/confluo-$pkgver-linux-x64.tar.gz")
+sha256sums_x86_64=('3f30760b4030d0ddaf384ca43a9a5712245fbc8f9cf5fec6f977d4b1bc27dbee')
+
+package() {
+  cd "confluo-$pkgver"
+  install -dm0755 "$pkgdir/opt"
+  cp -a opt/confluo "$pkgdir/opt/confluo"
+  install -dm0755 "$pkgdir/usr/bin"
+  ln -s /opt/confluo/bin/confluo "$pkgdir/usr/bin/confluo"
+  install -Dm0644 packaging/confluo.service "$pkgdir/usr/lib/systemd/system/confluo.service"
+  install -Dm0644 packaging/confluo.sysusers "$pkgdir/usr/lib/sysusers.d/confluo.conf"
+  install -Dm0644 packaging/confluo.tmpfiles "$pkgdir/usr/lib/tmpfiles.d/confluo.conf"
+  install -Dm0600 packaging/confluo.env "$pkgdir/etc/confluo/confluo.env"
+  chmod 0700 "$pkgdir/etc/confluo"
+  install -Dm0644 packaging/ufw-confluo "$pkgdir/etc/ufw/applications.d/confluo"
+  install -Dm0644 packaging/firewalld-confluo.xml "$pkgdir/usr/lib/firewalld/services/confluo.xml"
+  install -Dm0644 packaging/confluo.desktop "$pkgdir/usr/share/applications/confluo.desktop"
+  install -Dm0644 packaging/confluo.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/confluo.svg"
+  install -Dm0644 packaging/confluo.1 "$pkgdir/usr/share/man/man1/confluo.1"
+  install -Dm0644 opt/confluo/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm0644 opt/confluo/runtime/LICENSE.node "$pkgdir/usr/share/licenses/$pkgname/LICENSE.node"
+  install -Dm0644 opt/confluo/runtime/LICENSE.rclone "$pkgdir/usr/share/licenses/$pkgname/LICENSE.rclone"
+}

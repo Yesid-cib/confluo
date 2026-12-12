@@ -1,0 +1,13 @@
+# Excepciones de lintian, a propósito:
+# Confluo es software añadido y se instala entero en /opt/confluo, como indica la FHS para estos casos.
+confluo: dir-or-file-in-opt [opt/confluo/*]
+# Node.js y rclone van incluidos tal cual los publican sus autores (versiones probadas con Confluo).
+confluo: embedded-library zlib [opt/confluo/runtime/bin/node]
+confluo: unstripped-binary-or-object [opt/confluo/runtime/bin/node]
+confluo: hardening-no-pie [opt/confluo/runtime/bin/node]
+confluo: statically-linked-binary [opt/confluo/runtime/bin/rclone]
+# La configuración del servicio puede contener secretos: solo la lee root.
+confluo: non-standard-dir-perm 0700 != 0755 [etc/confluo/]
+confluo: non-standard-file-perm 0600 != 0644 [etc/confluo/confluo.env]
+# El servicio no se activa solo al instalar; al desinstalar se detiene y se desactiva si alguien lo activó.
+confluo: maintainer-script-calls-systemctl [prerm:*]

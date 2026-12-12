@@ -1,0 +1,4 @@
+[Confluo]
+title=Confluo
+description=Confluo, drive unificado autoalojado (interfaz web y API)
+ports=8080/tcp

@@ -45,7 +45,7 @@ export const serverErrorsEs: Record<string, string> = {
   'Target folder is in the trash': 'La carpeta de destino está en la papelera',
   'Sign in required': 'Inicia sesión',
   "Google sign-in without Google Cloud only works on the device that runs Confluo": "Entrar con Google sin Google Cloud solo funciona en el equipo donde corre Confluo",
-  "Install rclone on this device first (Fedora: sudo dnf install rclone)": "Primero instala rclone en este equipo (Fedora: sudo dnf install rclone)",
+  "Install rclone on this device first (https://rclone.org/install/)": "Primero instala rclone en este equipo (https://rclone.org/install/)",
   "Another Google sign-in is in progress. Finish it or wait a few minutes.": "Ya hay un inicio de sesión con Google en curso. Termínalo o espera unos minutos.",
   "rclone did not start the Google sign-in": "rclone no pudo iniciar el acceso a Google",
   "Sign-in not found or expired": "El inicio de sesión no existe o caducó",
