@@ -10,12 +10,24 @@ export class ApiError extends Error {
 /** Server messages are English; Spanish speakers see them translated when a translation exists. */
 export const serverText = (message: string) => (getLang() === 'es' ? serverErrorsEs[message] ?? message : message)
 
-async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+/**
+ * Sensitive actions answer REAUTH_REQUIRED when the sign-in is not recent. The app registers a
+ * handler that asks the person to confirm who they are; the action is then repeated once.
+ */
+let reauthHandler: (() => Promise<boolean>) | null = null
+let reauthInFlight: Promise<boolean> | null = null
+export function setReauthHandler(fn: (() => Promise<boolean>) | null) { reauthHandler = fn }
+
+async function request<T>(method: string, url: string, body?: unknown, retried = false): Promise<T> {
   const headers: Record<string, string> = { 'x-confluo': '1' }
   if (body !== undefined) headers['content-type'] = 'application/json'
   const res = await fetch(`/api${url}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin' })
   const data = res.headers.get('content-type')?.includes('json') ? await res.json() : null
   if (!res.ok) {
+    if (res.status === 403 && data?.code === 'REAUTH_REQUIRED' && reauthHandler && !retried) {
+      reauthInFlight ??= reauthHandler().finally(() => { reauthInFlight = null })
+      if (await reauthInFlight) return request<T>(method, url, body, true)
+    }
     if (res.status === 401 && !url.startsWith('/auth') && !url.startsWith('/public')) window.dispatchEvent(new Event('confluo:unauthorized'))
     const message: string = data?.message ?? res.statusText
     throw new ApiError(res.status, data?.code ?? 'ERROR', serverText(message))

@@ -172,7 +172,7 @@ async function run_(job: ImportJob, driver: DriveSource, opts: { ownerId: string
         const mime = item.exportAs?.mime ?? (item.mimeType && !item.mimeType.startsWith('application/vnd.google-apps') ? item.mimeType : guessMime(name))
         const file = await storeFile({
           ownerId: opts.ownerId, actorId: opts.actorId, stream, name, mime: safeMime(mime, name),
-          sizeHint: item.exportAs ? null : item.size, estimate: item.size ?? 10 * 1024 * 1024, folderId,
+          sizeHint: item.exportAs ? null : item.size, estimate: item.size ?? 10 * 1024 * 1024, folderId, abortOnError: true,
         })
         job.imported++
         job.bytes += file.size

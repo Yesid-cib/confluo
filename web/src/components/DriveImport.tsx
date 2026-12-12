@@ -119,7 +119,7 @@ export function DriveImport({ accounts, accountId, onClose }: { accounts: Accoun
   return (
     <Modal wide title={<><FolderInput size={20} /> {t('Pasar desde Google Drive')}</>} onClose={onClose}
       footer={<>
-        <span className="muted small grow">{selected.size ? t('{n} seleccionados', { n: selected.size }) : t('Elige archivos o carpetas')}</span>
+        <span className="muted small grow">{selected.size ? (selected.size === 1 ? t('1 seleccionado') : t('{n} seleccionados', { n: selected.size })) : t('Elige archivos o carpetas')}</span>
         <button className="btn" onClick={onClose}>{t('Cancelar')}</button>
         <button className="btn btn-primary" disabled={!selected.size || starting} onClick={start}>{starting ? t('Un momento…') : t('Pasar a Confluo')}</button>
       </>}>

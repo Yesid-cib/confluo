@@ -5,7 +5,7 @@ import path from 'node:path'
 import { Router } from 'express'
 import { config } from '../config.js'
 import { all, db, logActivity, now, one, run } from '../db.js'
-import { API_KEY_PREFIX, requireAdmin } from '../lib/auth.js'
+import { API_KEY_PREFIX, requireAdmin, requireRecentAuth } from '../lib/auth.js'
 import { newId, randomToken, sha256 } from '../lib/crypto.js'
 import { badRequest, contentDisposition, h, notFound, q, str } from '../lib/http.js'
 import { defaultRedirectUri, getGoogleConfig, googleConfigSource, setGoogleConfig } from '../services/google-config.js'
@@ -23,7 +23,7 @@ keysRouter.get('/', (req, res) => {
   })))
 })
 
-keysRouter.post('/', h((req, res) => {
+keysRouter.post('/', requireRecentAuth, h((req, res) => {
   const name = str(req.body?.name, 'Name', { max: 100 })
   const scopes = Array.isArray(req.body?.scopes) ? req.body.scopes.filter((s: string) => (API_SCOPES as readonly string[]).includes(s)) : []
   if (!scopes.length) throw badRequest('Pick at least one scope')
@@ -72,7 +72,7 @@ adminRouter.get('/google', (_req, res) => {
   })
 })
 
-adminRouter.put('/google', h((req, res) => {
+adminRouter.put('/google', requireRecentAuth, h((req, res) => {
   if (req.body?.clear) {
     setGoogleConfig(null)
   } else {
@@ -93,7 +93,7 @@ adminRouter.get('/users', (_req, res) => {
     FROM users u ORDER BY u.status = 'pending' DESC, u.created_at`).map((u: any) => ({ ...u, twoFactor: !!u.twoFactor })))
 })
 
-adminRouter.patch('/users/:id', h((req, res) => {
+adminRouter.patch('/users/:id', requireRecentAuth, h((req, res) => {
   const id = String(req.params.id)
   if (!one('SELECT 1 FROM users WHERE id = ?', [id])) throw notFound('User')
   if (req.body?.role !== undefined) {
@@ -113,7 +113,7 @@ adminRouter.patch('/users/:id', h((req, res) => {
   res.json({ ok: true })
 }))
 
-adminRouter.delete('/users/:id', h(async (req, res) => {
+adminRouter.delete('/users/:id', requireRecentAuth, h(async (req, res) => {
   if (req.params.id === req.user!.id) throw badRequest('You cannot delete yourself')
   const user = one<{ id: string; email: string }>('SELECT id, email FROM users WHERE id = ?', [String(req.params.id)])
   if (!user) throw notFound('User')
@@ -135,8 +135,24 @@ adminRouter.get('/system', (_req, res) => {
   })
 })
 
-/** Consistent snapshot of the database (credentials stay encrypted). */
-adminRouter.get('/backup', h(async (req, res) => {
+/**
+ * Consistent snapshot of the database (credentials stay encrypted). Two steps: a recently confirmed
+ * request gets a one-time ticket, and the browser then downloads with it (a plain link cannot ask
+ * for the re-confirmation).
+ */
+const backupTickets = new Map<string, { userId: string; exp: number }>()
+
+adminRouter.post('/backup', requireRecentAuth, (req, res) => {
+  for (const [k, v] of backupTickets) if (v.exp < Date.now()) backupTickets.delete(k)
+  const ticket = randomToken(24)
+  backupTickets.set(ticket, { userId: req.user!.id, exp: Date.now() + 2 * 60_000 })
+  res.json({ url: `/api/admin/backup/${ticket}` })
+})
+
+adminRouter.get('/backup/:ticket', h(async (req, res) => {
+  const t = backupTickets.get(String(req.params.ticket))
+  backupTickets.delete(String(req.params.ticket))
+  if (!t || t.exp < Date.now() || t.userId !== req.user!.id) throw notFound('Backup')
   const file = path.join(config.dataDir, `.backup-${newId()}.db`)
   db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`)
   logActivity(req.user!.id, 'admin.backup', 'settings', null)

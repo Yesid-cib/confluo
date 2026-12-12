@@ -196,6 +196,7 @@ export class GDriveDriver implements StorageDriver, DriveSource {
       if (!res.ok) throw await googleError(res, 'list')
       const data = (await res.json()) as any
       for (const f of data.files ?? []) {
+        if (out.length >= 100_000) return out // bounded, like every provider listing
         // Native Google Docs have no binary size and cannot be downloaded with alt=media.
         if (String(f.mimeType).startsWith('application/vnd.google-apps')) continue
         out.push({ key: f.id, name: f.name, size: Number(f.size ?? 0), mime: f.mimeType, modified: f.modifiedTime })

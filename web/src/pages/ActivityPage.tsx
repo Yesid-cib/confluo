@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Activity, ArrowRightLeft, Download, FolderPlus, KeyRound, LogIn, Pencil, Share2, Trash2, Upload, UserPlus } from 'lucide-react'
+import { Activity, ArrowRightLeft, Download, FolderPlus, KeyRound, LogIn, Pencil, Share2, Shield, Trash2, Upload, UserPlus } from 'lucide-react'
 import { api, qs } from '../lib/api'
 import { useAsync } from '../lib/app'
 import { ago, bytes, date } from '../lib/format'
@@ -8,7 +8,7 @@ import { Empty } from '../components/ui'
 
 interface Entry { id: number; action: string; entityType: string | null; entityId: string | null; meta: Record<string, any> | null; createdAt: string }
 
-const ICONS: Record<string, typeof Activity> = { file: Upload, folder: FolderPlus, share: Share2, invite: UserPlus, auth: LogIn, apikey: KeyRound, batch: Trash2, account: ArrowRightLeft, zip: Download, api: Upload }
+const ICONS: Record<string, typeof Activity> = { file: Upload, folder: FolderPlus, share: Share2, invite: UserPlus, auth: LogIn, apikey: KeyRound, batch: Trash2, account: ArrowRightLeft, zip: Download, api: Upload, admin: Shield }
 
 export function ActivityPage() {
   const { t } = useI18n()
@@ -49,6 +49,16 @@ export function ActivityPage() {
       'auth.login': t('Iniciaste sesión'),
       'auth.register': t('Creaste tu cuenta'),
       'auth.password_changed': t('Cambiaste tu contraseña'),
+      'auth.reauth': m.with === 'code' ? t('Confirmaste que eras tú con un código') : m.with === 'google' ? t('Confirmaste que eras tú con Google') : t('Confirmaste que eras tú con tu contraseña'),
+      'auth.2fa_enabled': t('Activaste la verificación en dos pasos'),
+      'auth.2fa_disabled': t('Desactivaste la verificación en dos pasos'),
+      'auth.recovery_code_used': t('Usaste un código de recuperación (quedan {n})', { n: m.left ?? 0 }),
+      'admin.set_role': m.role === 'admin' ? t('Diste permisos de administrador a un usuario') : t('Quitaste los permisos de administrador a un usuario'),
+      'admin.approve_user': t('Activaste la cuenta de un usuario'),
+      'admin.disable_user': t('Desactivaste la cuenta de un usuario'),
+      'admin.delete_user': t('Eliminaste la cuenta de un usuario'),
+      'admin.google_config': t('Cambiaste la configuración de Google OAuth'),
+      'admin.backup': t('Descargaste una copia de seguridad de la base de datos'),
       'apikey.create': t('Creaste la clave API «{name}»', { name: m.name }),
       'apikey.revoke': t('Revocaste una clave API'),
       'api.upload': t('Se subieron {n} archivo(s) por la API', { n: m.files }),

@@ -130,13 +130,13 @@ describe('Confluo API', () => {
   })
 
   it('shares a file with password, expiry-free and a download limit', async () => {
-    const s = await alice.req('POST', '/api/shares', { targetType: 'file', targetId: fileId, password: 'abcd', maxDownloads: 1 })
+    const s = await alice.req('POST', '/api/shares', { targetType: 'file', targetId: fileId, password: 'clave-abcd', maxDownloads: 1 })
     assert.equal(s.status, 201)
     const anon = new Client()
     const meta = await anon.req('GET', `/api/public/${s.data.token}`)
     assert.equal(meta.data.needsPassword, true)
     assert.equal((await anon.req('POST', `/api/public/${s.data.token}/unlock`, { password: 'nope' })).status, 401)
-    const { data } = await anon.req('POST', `/api/public/${s.data.token}/unlock`, { password: 'abcd' })
+    const { data } = await anon.req('POST', `/api/public/${s.data.token}/unlock`, { password: 'clave-abcd' })
     const dl = await anon.req('GET', `/api/public/${s.data.token}/content?download=1`)
     assert.equal(dl.data.toString(), 'hola mundo')
     assert.equal((await anon.req('GET', `/api/public/${s.data.token}/content?download=1`)).status, 410)

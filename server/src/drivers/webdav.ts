@@ -14,9 +14,36 @@ export interface WebDavSecret {
 }
 
 const decodeXml = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
-const tag = (xml: string, name: string) => {
-  const m = xml.match(new RegExp(`<(?:[\\w-]+:)?${name}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[\\w-]+:)?${name}>`, 'i'))
-  return m ? decodeXml(m[1].trim()) : undefined
+
+/**
+ * Text of the first <name> element. The WebDAV server is untrusted: this scans the text once (no
+ * backtracking regex), so a crafted answer cannot freeze the server.
+ */
+export function tag(xml: string, name: string) {
+  const open = new RegExp(`<(?:[\\w-]+:)?${name}(?=[\\s/>])`, 'i').exec(xml)
+  if (!open) return undefined
+  const end = xml.indexOf('>', open.index + open[0].length)
+  if (end < 0 || xml[end - 1] === '/') return undefined
+  const close = new RegExp(`</(?:[\\w-]+:)?${name}\\s*>`, 'ig')
+  close.lastIndex = end + 1
+  const m = close.exec(xml)
+  return m ? decodeXml(xml.slice(end + 1, m.index).trim()) : undefined
+}
+
+/** Answers bigger than this are refused (a listing of 100 000 files is a few MB). */
+const MAX_XML = 32 * 1024 * 1024
+export const MAX_LISTED = 100_000
+
+async function readText(res: Response, max = MAX_XML) {
+  if (!res.body) return ''
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of res.body as any as AsyncIterable<Uint8Array>) {
+    size += chunk.length
+    if (size > max) throw new Error('The WebDAV server answered with too much data')
+    chunks.push(Buffer.from(chunk))
+  }
+  return Buffer.concat(chunks).toString('utf8')
 }
 
 const guardedAgent = new Agent({ connect: { lookup: guardedLookup as any } })
@@ -76,7 +103,7 @@ export class WebDavDriver implements StorageDriver {
       body: `<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop>${props}</d:prop></d:propfind>`,
     })
     if (res.status !== 207) throw new Error(`WebDAV PROPFIND failed (${res.status})`)
-    return res.text()
+    return readText(res)
   }
 
   async quota(): Promise<Quota> {
@@ -95,6 +122,7 @@ export class WebDavDriver implements StorageDriver {
     const xml = await this.propfind(`${this.base}/`, '1', '<d:getcontentlength/><d:getcontenttype/><d:getlastmodified/><d:resourcetype/>')
     const out: RemoteObject[] = []
     for (const resp of xml.split(/<(?:[\w-]+:)?response[\s>]/i).slice(1)) {
+      if (out.length >= MAX_LISTED) break
       const href = tag(resp, 'href')
       if (!href || /<(?:[\w-]+:)?collection\s*\/?>/i.test(resp)) continue
       const key = decodeURIComponent(href.replace(/\/+$/, '').split('/').pop() || '')

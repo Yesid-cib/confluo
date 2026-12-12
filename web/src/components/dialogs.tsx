@@ -174,7 +174,7 @@ export function ShareDialog({ target, onClose }: { target: { type: 'file' | 'fol
               {s.expiresAt && <span className="chip">{t('Expira')} {date(s.expiresAt)}</span>}
               {s.maxDownloads !== null && <span className="chip">{s.downloadCount}/{s.maxDownloads} {t('descargas')}</span>}
               {!s.allowDownload && <span className="chip">{t('Solo ver')}</span>}
-              <span>{t('{n} visitas', { n: s.viewCount })}</span>
+              <span>{(s.viewCount === 1 ? t('1 visita') : t('{n} visitas', { n: s.viewCount }))}</span>
               {target.type === 'file' && <button className="link" onClick={() => copy(`<iframe src="${abs(s)}?embed=1" width="640" height="400" style="border:0" allowfullscreen></iframe>`).then(() => toast(t('Código de inserción copiado')))}>{t('Copiar código embed')}</button>}
             </div>
           </div>
@@ -182,7 +182,7 @@ export function ShareDialog({ target, onClose }: { target: { type: 'file' | 'fol
         {showOpts ? (
           <div className="card soft stack">
             <div className="grid2">
-              <Field label={t('Contraseña (opcional)')}><input type="password" value={opts.password} onChange={(e) => setOpts({ ...opts, password: e.target.value })} autoComplete="new-password" /></Field>
+              <Field label={t('Contraseña (opcional)')} hint={t('Mínimo 8 caracteres')}><input type="password" minLength={8} value={opts.password} onChange={(e) => setOpts({ ...opts, password: e.target.value })} autoComplete="new-password" /></Field>
               <Field label={t('Caduca el (opcional)')}><input type="date" value={opts.expiresAt} min={new Date().toISOString().slice(0, 10)} onChange={(e) => setOpts({ ...opts, expiresAt: e.target.value })} /></Field>
               <Field label={t('Límite de descargas (opcional)')}><input type="number" min={1} value={opts.maxDownloads} onChange={(e) => setOpts({ ...opts, maxDownloads: e.target.value })} /></Field>
               <label className="check"><input type="checkbox" checked={opts.allowDownload} onChange={(e) => setOpts({ ...opts, allowDownload: e.target.checked })} /> {t('Permitir descargar')}</label>

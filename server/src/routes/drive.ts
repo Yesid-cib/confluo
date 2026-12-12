@@ -4,6 +4,8 @@ import { newId } from '../lib/crypto.js'
 import { HttpError, badRequest, h, notFound, q, safeName } from '../lib/http.js'
 import { cancelJob, getJob, googleDriver, jobView, listJobs, startImport } from '../services/drive-import.js'
 import { resolveTarget } from './uploads.js'
+import { RateLimiter } from '../lib/limit.js'
+import { tooMany } from './auth.js'
 
 /** Browse the user's own Google Drive and bring files from it into Confluo. */
 export const driveRouter = Router()
@@ -27,7 +29,11 @@ driveRouter.post('/imports/:jobId/cancel', (req, res) => {
   res.json(jobView(job))
 })
 
+const browseLimit = new RateLimiter(120, 60_000)
+
 driveRouter.get('/:accountId/browse', h(async (req, res) => {
+  if (browseLimit.blocked(req.user!.id)) throw tooMany()
+  browseLimit.hit(req.user!.id)
   const { driver } = googleDriver(req.user!.id, String(req.params.accountId))
   try {
     res.json(await driver.browse(q(req.query.parent) || 'root', q(req.query.pageToken) || ''))

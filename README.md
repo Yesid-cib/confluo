@@ -88,7 +88,7 @@ cp .env.example .env          # opcional: ajusta PUBLIC_URL y los secretos
 docker compose up -d --build
 ```
 
-Abre http://localhost:8080 y crea la primera cuenta (será administradora). Los datos viven en el volumen `confluo-data`.
+Abre http://localhost:8080 y crea la primera cuenta (será administradora). Como Docker no deja ver que la conexión viene del propio equipo, te pedirá el **código de configuración**: búscalo con `docker compose logs confluo | grep setup`. Los datos viven en el volumen `confluo-data`.
 
 ### Node.js (22.5 o superior)
 
@@ -109,12 +109,12 @@ npm run dev
 Confluo se distribuye como programa para Fedora, con su propio Node.js incluido (no hace falta instalar nada más):
 
 ```bash
-sudo dnf install ./confluo-1.2.0-1.x86_64.rpm      # instala también rclone (para Google Drive)
+sudo dnf install ./confluo-1.2.1-1.x86_64.rpm      # instala también rclone (para Google Drive)
 confluo                                   # o búscalo como "Confluo" en el menú de aplicaciones
 ```
 
 - **Modo escritorio** (por usuario): `confluo` arranca Confluo en segundo plano y lo abre en el navegador en http://localhost:8484. Solo es accesible desde tu equipo. Datos en `~/.local/share/confluo`, ajustes en `~/.config/confluo/confluo.env`. Otras órdenes: `confluo stop | restart | status | logs | serve | set-role`.
-- **Modo servidor** (para toda la red): `sudo systemctl enable --now confluo` → http://IP-del-equipo:8080. Corre como el usuario de sistema `confluo`, con systemd endurecido (solo puede escribir en `/var/lib/confluo`). Ajustes en `/etc/confluo/confluo.env`. Abre el firewall con `sudo firewall-cmd --permanent --add-service=confluo && sudo firewall-cmd --reload`. Para dar el rol de administrador: `sudo confluo set-role correo@ejemplo.com admin --system`.
+- **Modo servidor** (para toda la red): `sudo systemctl enable --now confluo` → http://IP-del-equipo:8080. Corre como el usuario de sistema `confluo`, con systemd endurecido (solo puede escribir en `/var/lib/confluo`). Ajustes en `/etc/confluo/confluo.env`. Abre el firewall con `sudo firewall-cmd --permanent --add-service=confluo && sudo firewall-cmd --reload`. Para dar el rol de administrador: `sudo confluo set-role correo@ejemplo.com admin --system`. Si creas la primera cuenta desde otro equipo, te pedirá el código de configuración: `sudo journalctl -u confluo | grep setup` (o `sudo cat /var/lib/confluo/.setup-code`).
 - **Copia de seguridad**: guarda la carpeta de datos completa, sobre todo `.encryption_key`. Sin esa clave no se pueden leer los archivos cifrados.
 - **Desinstalar**: `sudo dnf remove confluo`. Tus datos se conservan.
 
@@ -150,9 +150,10 @@ npm start          # abre http://localhost:8080
 Las pruebas automáticas (`.github/workflows/ci.yml`) se ejecutan en Linux, macOS y Windows en cada cambio que se sube a GitHub.
 
 ### Primeros pasos
-1. Regístrate → **Almacenamiento** → añade un *Disco local*, un bucket *S3*, un servidor *WebDAV* o conecta *Google Drive*.
-2. Elige cómo repartir las subidas en **¿Dónde se guarda cada archivo?**
-3. Sube archivos (botón, arrastrar o carpeta completa) y compártelos con clic derecho → **Compartir**.
+1. Crea la primera cuenta, que será la del administrador. Desde el propio equipo (`localhost`) basta con registrarse. Desde otro equipo de la red, Confluo pide el **código de configuración** que muestra el servidor al arrancar (`[setup] … XXXX-XXXX-XXXX-XXXX`, también en `DATA_DIR/.setup-code`). Así nadie de la red puede adelantarse y quedarse con tu servidor.
+2. **Almacenamiento** → añade un *Disco local*, un bucket *S3*, un servidor *WebDAV* o conecta *Google Drive*.
+3. Elige cómo repartir las subidas en **¿Dónde se guarda cada archivo?**
+4. Sube archivos (botón, arrastrar o carpeta completa) y compártelos con clic derecho → **Compartir**.
 
 ### Google Drive sin Google Cloud (recomendado si el equipo es el servidor)
 
@@ -184,19 +185,22 @@ Límite: rclone comparte su acceso de Google con todos sus usuarios, y Google li
 
 | Variable | Por defecto | Descripción |
 |---|---|---|
-| `PUBLIC_URL` | `http://localhost:PORT` | URL pública; se usa en redirecciones OAuth y enlaces. |
+| `PUBLIC_URL` | `http://localhost:PORT` | URL pública; se usa en redirecciones OAuth y enlaces. Su nombre se admite siempre. |
+| `ALLOWED_HOSTS` | — | Otros nombres con los que se llega a Confluo, separados por comas (`nas.lan,*.casa.lan`). Siempre se admiten `localhost`, las IP y el nombre del equipo; cualquier otro nombre recibe 421 (protección contra DNS rebinding). |
 | `PORT` / `HOST` | `8080` / `0.0.0.0` | Dónde escucha el servidor. |
 | `DATA_DIR` | `./data` | Base de datos SQLite, volúmenes locales y secretos generados. |
 | `SESSION_SECRET`, `ENCRYPTION_KEY` | generados | ≥ 32 caracteres. Si faltan se generan una vez y se guardan en `DATA_DIR`. |
-| `REGISTRATION` | `approval` | `approval`: el administrador aprueba cada cuenta nueva · `open` · `closed`. La primera cuenta siempre puede crearse. |
+| `REGISTRATION` | `approval` | `approval`: el administrador aprueba cada cuenta nueva · `open` · `closed`. La primera cuenta siempre puede crearse (desde otro equipo, con el código de configuración). |
 | `ENCRYPT_FILES` | `true` | Cifra el contenido (AES-256-GCM) antes de enviarlo a cualquier proveedor. |
 | `SESSION_DAYS` / `SESSION_MAX_DAYS` | `30` / `90` | Caducidad por inactividad y caducidad absoluta de las sesiones. |
 | `MAX_UPLOAD_BYTES` | 10 GB | Tamaño máximo por archivo. |
 | `LOCAL_ROOTS` | — | Directorios (separados por comas) que un admin puede usar como volúmenes locales. |
 | `MAX_GOOGLE_ACCOUNTS` | `4` | Cuántas cuentas de Google puede enlazar cada usuario. |
 | `RCLONE_BIN` | `rclone` | Ruta de rclone, si no está en el `PATH`. |
+| `RCLONE_MAX_TRANSFERS` / `RCLONE_MAX_OPS` | `6` / `4` | Procesos de rclone a la vez: descargas y subidas (cada sentido tiene las suyas) y otras operaciones. Cada persona usa como mucho la mitad y los visitantes de enlaces públicos un tercio entre todos. El resto espera en una cola limitada (200 peticiones, 90 s). |
 | `GOOGLE_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI` | — | App de Google propia (opcional); alternativa a configurarla desde la interfaz. |
-| `SECURE_COOKIES`, `TRUST_PROXY` | auto | Para despliegues detrás de un proxy HTTPS. |
+| `SECURE_COOKIES` | auto | Cookies `Secure`; se activa solo si `PUBLIC_URL` empieza por `https://`. |
+| `TRUST_PROXY` | `loopback` | Proxy inverso del que se acepta la IP real del cliente: su IP o red (`10.0.0.5`, `172.16.0.0/12`), o un número de saltos. El proxy debe enviar `X-Forwarded-For`. Nunca `true`: cualquiera podría falsear su IP. Un valor incorrecto detiene el arranque con un mensaje claro. |
 
 Cambiar el rol de un usuario desde la terminal: `npm run user:role -w server -- correo@ejemplo.com admin`.
 
@@ -205,9 +209,12 @@ Cambiar el rol de un usuario desde la terminal: `npm run user:role -w server -- 
 - **Cifrado de contenido:** cada archivo se cifra en el servidor con su propia clave (AES-256-GCM, en bloques de 64 KiB autenticados) antes de llegar a Google Drive, S3, WebDAV o al disco. Los proveedores solo ven datos ilegibles con **nombres aleatorios**, y cualquier manipulación se detecta. **Guarda `ENCRYPTION_KEY` fuera del servidor: sin ella no se pueden recuperar los archivos.**
 - **Verificación en dos pasos** (TOTP: Google Authenticator, Authy…) con 10 códigos de recuperación de un solo uso.
 - **Aprobación de cuentas nuevas** por el administrador; las cuentas se pueden desactivar al instante.
-- Contraseñas robustas obligatorias, límites contra fuerza bruta, sesiones con caducidad absoluta, protección SSRF y contra DNS rebinding, CSP estricta.
-- Google sin Google Cloud: inicio de sesión **solo desde el propio equipo**, token de Google cifrado y fuera de la línea de órdenes.
-- Informe completo en [`SECURITY-REPORT.md`](SECURITY-REPORT.md). Las 70 pruebas (`npm test`) incluyen 40 ataques automatizados y 5 pruebas de seguridad de la conexión con Google.
+- **Código de configuración:** en un servidor recién instalado, la cuenta de administrador solo se puede crear desde el propio equipo o con el código que muestra el servidor al arrancar.
+- **Solo responde a sus propios nombres** (localhost, IP, nombre del equipo, `PUBLIC_URL`, `ALLOWED_HOSTS`): una web maliciosa no puede apuntar su dominio a tu equipo y usar Confluo desde tu navegador (DNS rebinding).
+- **«Confirma que eres tú»:** crear API keys, activar la verificación en dos pasos, enlazar otra cuenta de Google, poner contraseña a una cuenta de Google y las acciones de administración piden la contraseña (o un código) si la sesión tiene más de 15 minutos. Una sesión olvidada abierta no se puede convertir en acceso permanente.
+- Contraseñas robustas obligatorias con hash scrypt según OWASP, límites contra fuerza bruta (también contra botnets y cambios de IPv6), sesiones con caducidad absoluta, protección SSRF y contra DNS rebinding hacia los proveedores, CSP estricta.
+- Google sin Google Cloud: inicio de sesión **solo desde el propio equipo**, token de Google cifrado y fuera de la línea de órdenes, y un número máximo de procesos de rclone a la vez, repartidos de forma justa entre personas.
+- Informe completo en [`SECURITY-REPORT.md`](SECURITY-REPORT.md). Las 97 pruebas (`npm test`) incluyen 67 ataques automatizados y 5 pruebas de seguridad de la conexión con Google.
 
 ## API
 
@@ -245,7 +252,7 @@ Añadir un proveedor nuevo consiste en implementar `StorageDriver` (`upload`, `d
 ## Pruebas
 
 ```bash
-npm test          # 70 pruebas: 18 de la API, 40 ataques de seguridad y 12 de Google Drive (con un rclone simulado)
+npm test          # 97 pruebas: 18 de la API, 67 ataques de seguridad y 12 de Google Drive (con un rclone simulado)
 npm run typecheck
 ```
 

@@ -4,8 +4,10 @@
  * (other local users could read it from the process list) nor any config file: it lives encrypted in
  * Confluo's database and reaches rclone only through the environment of each call.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { Readable } from 'node:stream'
+import { HttpError } from './http.js'
 
 export const RCLONE_REMOTE = 'confluog'
 /** Same Google account, but rooted at "Shared with me". */
@@ -56,36 +58,151 @@ const COMMON = ['--config', '', '--ask-password=false', '-q']
 
 export class RcloneError extends Error {}
 
-export function rcloneRun(token: string, args: string[], input?: Readable, timeoutMs = 5 * 60_000): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(rcloneBin(), [...args, ...COMMON], { env: remoteEnv(token), stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true })
-    const out: Buffer[] = []
-    const err: Buffer[] = []
-    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs)
-    child.stdout!.on('data', (b) => out.push(b))
-    child.stderr!.on('data', (b) => { if (err.length < 64) err.push(b) })
-    child.on('error', (e) => { clearTimeout(timer); reject(new RcloneError(`rclone could not start: ${e.message}`)) })
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      if (code === 0) resolve(Buffer.concat(out).toString('utf8'))
-      else reject(new RcloneError(cleanError(Buffer.concat(err).toString('utf8')) || `rclone exited with code ${code}`))
-    })
-    if (input) {
-      input.on('error', (e) => { child.kill('SIGKILL'); reject(e) })
-      child.stdin!.on('error', () => undefined)
-      input.pipe(child.stdin!)
+/** Every rclone process costs tens of MB of memory: past the limits below, requests wait their turn. */
+export class RcloneBusyError extends HttpError {
+  constructor() { super(503, 'BUSY', 'Too many Google Drive operations at once. Try again in a moment.') }
+}
+
+/** Who is asking for an rclone process: one person (or, for public links, one network). */
+export interface Actor { key: string; anonymous: boolean }
+/** Set for every request in app.ts (read lazily, so API-key users are known by then). */
+export const actorContext = new AsyncLocalStorage<() => Actor>()
+const SERVER: Actor = { key: 'server', anonymous: false }
+const currentActor = () => actorContext.getStore()?.() ?? SERVER
+
+/**
+ * Counting semaphore with a bounded, time-limited waiting line and a fair share: one person can hold
+ * at most half of the slots, and visitors of public links (anonymous) a third between all of them.
+ * Someone who opens many slow downloads, or a public link shared everywhere, therefore cannot leave
+ * everybody else without Google Drive; and free slots go first to the oldest waiter who is within
+ * their share.
+ */
+export class Gate {
+  private active = 0
+  private anon = 0
+  private byKey = new Map<string, number>()
+  private line: { actor: Actor; go: () => void }[] = []
+  readonly perActor: number
+  readonly anonymousMax: number
+  constructor(readonly max: number, private maxWaiting = 200, private waitMs = 90_000) {
+    this.perActor = Math.max(1, Math.ceil(max / 2))
+    this.anonymousMax = Math.max(1, Math.ceil(max / 3))
+  }
+  get running() { return this.active }
+  get waiting() { return this.line.length }
+  private fits(a: Actor) {
+    return this.active < this.max && (this.byKey.get(a.key) ?? 0) < this.perActor && (!a.anonymous || this.anon < this.anonymousMax)
+  }
+  private take(a: Actor) {
+    this.active++
+    if (a.anonymous) this.anon++
+    this.byKey.set(a.key, (this.byKey.get(a.key) ?? 0) + 1)
+  }
+  private drop(a: Actor) {
+    this.active--
+    if (a.anonymous) this.anon--
+    const n = (this.byKey.get(a.key) ?? 1) - 1
+    if (n > 0) this.byKey.set(a.key, n)
+    else this.byKey.delete(a.key)
+  }
+  private pump() {
+    for (let i = 0; i < this.line.length && this.active < this.max;) {
+      const w = this.line[i]
+      if (this.fits(w.actor)) {
+        this.line.splice(i, 1)
+        this.take(w.actor)
+        w.go()
+      } else i++
     }
-  })
+  }
+  async enter(actor: Actor = currentActor()): Promise<() => void> {
+    if (!this.line.length && this.fits(actor)) this.take(actor)
+    else {
+      // The line is bounded, and nobody may fill more than half of it.
+      if (this.line.length >= this.maxWaiting || this.line.filter((w) => w.actor.key === actor.key).length >= Math.ceil(this.maxWaiting / 2)) {
+        throw new RcloneBusyError()
+      }
+      await new Promise<void>((resolve, reject) => {
+        const w = { actor, go: () => { clearTimeout(timer); resolve() } }
+        const timer = setTimeout(() => {
+          const i = this.line.indexOf(w)
+          if (i >= 0) this.line.splice(i, 1)
+          reject(new RcloneBusyError())
+        }, this.waitMs)
+        this.line.push(w)
+        this.pump()
+      })
+    }
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.drop(actor)
+      this.pump()
+    }
+  }
+}
+
+const limit = (v: string | undefined, d: number) => Math.max(1, Math.min(64, Math.floor(Number(v)) || d))
+/**
+ * Downloads, uploads and everything else (listing, quota, deleting) each have their own slots.
+ * Copying from one Google account to another holds a download while it waits for an upload: with a
+ * single pool for both, six such copies at once would wait for each other forever.
+ */
+export const downloadGate = new Gate(limit(process.env.RCLONE_MAX_TRANSFERS, 6))
+export const uploadGate = new Gate(limit(process.env.RCLONE_MAX_TRANSFERS, 6))
+export const opsGate = new Gate(limit(process.env.RCLONE_MAX_OPS, 4))
+/** Listing a huge folder must not be able to fill the server's memory. */
+const MAX_OUTPUT = 64 * 1024 * 1024
+
+export async function rcloneRun(token: string, args: string[], input?: Readable, timeoutMs = 5 * 60_000): Promise<string> {
+  const release = await (input ? uploadGate : opsGate).enter()
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      const child = spawn(rcloneBin(), [...args, ...COMMON], { env: remoteEnv(token), stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true })
+      const out: Buffer[] = []
+      let size = 0
+      const err: Buffer[] = []
+      const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs)
+      child.stdout!.on('data', (b: Buffer) => {
+        size += b.length
+        if (size > MAX_OUTPUT) { child.kill('SIGKILL'); return reject(new RcloneError('rclone answered with too much data')) }
+        out.push(b)
+      })
+      child.stderr!.on('data', (b) => { if (err.length < 64) err.push(b) })
+      child.on('error', (e) => { clearTimeout(timer); reject(new RcloneError(`rclone could not start: ${e.message}`)) })
+      child.on('close', (code) => {
+        clearTimeout(timer)
+        if (code === 0) resolve(Buffer.concat(out).toString('utf8'))
+        else reject(new RcloneError(cleanError(Buffer.concat(err).toString('utf8')) || `rclone exited with code ${code}`))
+      })
+      if (input) {
+        input.on('error', (e) => { child.kill('SIGKILL'); reject(e) })
+        child.stdin!.on('error', () => undefined)
+        input.pipe(child.stdin!)
+      }
+    })
+  } finally {
+    release()
+  }
 }
 
 /** Streams rclone's stdout (used for downloads); the stream errors if rclone fails. */
-export function rcloneStream(token: string, args: string[]): Readable {
-  const child = spawn(rcloneBin(), [...args, ...COMMON], { env: remoteEnv(token), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+export async function rcloneStream(token: string, args: string[]): Promise<Readable> {
+  const release = await downloadGate.enter()
+  let child: ChildProcess
+  try {
+    child = spawn(rcloneBin(), [...args, ...COMMON], { env: remoteEnv(token), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  } catch (e) {
+    release()
+    throw e
+  }
   const err: Buffer[] = []
   child.stderr!.on('data', (b) => { if (err.length < 64) err.push(b) })
   const out = child.stdout!
-  child.on('error', (e) => out.destroy(new RcloneError(`rclone could not start: ${e.message}`)))
+  child.on('error', (e) => { release(); out.destroy(new RcloneError(`rclone could not start: ${e.message}`)) })
   child.on('close', (code) => {
+    release()
     if (code !== 0) out.destroy(new RcloneError(cleanError(Buffer.concat(err).toString('utf8')) || `rclone exited with code ${code}`))
   })
   // If the reader goes away (client closed the download), stop rclone too.

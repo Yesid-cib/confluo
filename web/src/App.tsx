@@ -10,6 +10,7 @@ import { ActivityPage } from './pages/ActivityPage'
 import { ApiPage } from './pages/ApiPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { PublicPage } from './pages/PublicPage'
+import { ReauthGate } from './components/Reauth'
 
 export function App() {
   const { user, loading } = useSession()
@@ -25,6 +26,7 @@ export function App() {
     )
   }
   return (
+    <>
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<FilesPage mode="drive" />} />
@@ -44,5 +46,7 @@ export function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
+    <ReauthGate />
+    </>
   )
 }

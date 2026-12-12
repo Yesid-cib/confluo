@@ -369,7 +369,7 @@ export function FileBrowser({ mode, folders, files, role, folderId, onOpenFolder
                       <td className="col-tag">
                         {it.type === 'file'
                           ? <StorageTag accountId={it.item.accountId} label={it.item.accountLabel} provider={it.item.provider} at={it.item.createdAt} />
-                          : <span className="muted small">{t('Carpeta')} · {t('{n} elementos', { n: it.item.itemCount })}</span>}
+                          : <span className="muted small">{t('Carpeta')} · {(it.item.itemCount === 1 ? t('1 elemento') : t('{n} elementos', { n: it.item.itemCount }))}</span>}
                       </td>
                       <td className="col-act"><button className="icon-btn" onClick={(e) => { e.stopPropagation(); onContext(e, it) }} aria-label={t('Acciones')}>⋯</button></td>
                     </tr>
@@ -398,7 +398,7 @@ export function FileBrowser({ mode, folders, files, role, folderId, onOpenFolder
                     <div className="tile-name" title={it.item.name}>{it.item.starred && <Star size={12} className="star" fill="currentColor" />} {it.item.name}</div>
                     {it.type === 'file'
                       ? <><div className="small muted">{bytes(it.item.size)}</div><StorageTag accountId={it.item.accountId} label={it.item.accountLabel} provider={it.item.provider} at={it.item.createdAt} compact /></>
-                      : <div className="small muted">{t('{n} elementos', { n: it.item.itemCount })}</div>}
+                      : <div className="small muted">{(it.item.itemCount === 1 ? t('1 elemento') : t('{n} elementos', { n: it.item.itemCount }))}</div>}
                   </div>
                 )
               })}

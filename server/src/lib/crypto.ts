@@ -3,7 +3,13 @@ import { promisify } from 'node:util'
 import { config } from '../config.js'
 
 const scrypt = promisify(crypto.scrypt) as (pw: string, salt: Buffer, len: number, opts: crypto.ScryptOptions) => Promise<Buffer>
-const SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }
+/**
+ * scrypt with OWASP's recommended cost (N=2^14, r=8, p=5: 16 MiB of memory and five times the work of
+ * the p=1 used before version 1.2.1). Hashes record their version; old ones are upgraded on sign-in.
+ */
+const SCRYPT = { N: 16384, r: 8, p: 5, maxmem: 64 * 1024 * 1024 }
+const LEGACY = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }
+const PAD_SALT = crypto.randomBytes(16)
 
 export const newId = () => crypto.randomUUID()
 export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString('base64url')
@@ -12,17 +18,24 @@ export const sha256 = (v: string | Buffer) => crypto.createHash('sha256').update
 export async function hashPassword(password: string) {
   const salt = crypto.randomBytes(16)
   const key = await scrypt(password, salt, 64, SCRYPT)
-  return `scrypt$${salt.toString('base64')}$${key.toString('base64')}`
+  return `scrypt2$${salt.toString('base64')}$${key.toString('base64')}`
 }
 
 export async function verifyPassword(password: string, stored: string | null | undefined) {
   if (!stored) return false
   const [algo, saltB64, keyB64] = stored.split('$')
-  if (algo !== 'scrypt' || !saltB64 || !keyB64) return false
+  const params = algo === 'scrypt2' ? SCRYPT : algo === 'scrypt' ? LEGACY : null
+  if (!params || !saltB64 || !keyB64) return false
   const expected = Buffer.from(keyB64, 'base64')
-  const key = await scrypt(password, Buffer.from(saltB64, 'base64'), expected.length, SCRYPT)
+  if (expected.length < 16) return false
+  const key = await scrypt(password, Buffer.from(saltB64, 'base64'), expected.length, params)
+  // An old hash costs the same total time as a current one, so timing cannot tell them apart.
+  if (params === LEGACY) await scrypt(password, PAD_SALT, 64, { ...LEGACY, p: SCRYPT.p - LEGACY.p })
   return crypto.timingSafeEqual(key, expected)
 }
+
+/** True for hashes made with older, cheaper parameters (re-hash them when the password is known). */
+export const needsRehash = (stored: string | null | undefined) => !!stored && !stored.startsWith('scrypt2$')
 
 const encKey = crypto.createHash('sha256').update(config.encryptionKey).digest()
 

@@ -25,19 +25,23 @@ export function PublicPage() {
   const [folderId, setFolderId] = useState<string | null>(null)
   const [meta, setMeta] = useState<Meta | null>(null)
   const [error, setError] = useState('')
+  // Kept apart from `error` (link missing or expired): a wrong password must not hide the file once unlocked.
+  const [unlockError, setUnlockError] = useState('')
   const [password, setPassword] = useState('')
   const [preview, setPreview] = useState<number | null>(null)
 
   useEffect(() => {
-    api.get<Meta>(`/public/${token}${qs({ folderId })}`).then(setMeta).catch((e: ApiError) => setError(e.status === 410 ? t('Este enlace ha caducado.') : t('Este enlace no existe o fue revocado.')))
+    api.get<Meta>(`/public/${token}${qs({ folderId })}`).then((m) => { setError(''); setMeta(m) }).catch((e: ApiError) => setError(e.status === 410 ? t('Este enlace ha caducado.') : t('Este enlace no existe o fue revocado.')))
   }, [token, key, folderId])
 
   const unlock = async (e: FormEvent) => {
     e.preventDefault()
+    setUnlockError('')
     try {
       await api.post(`/public/${token}/unlock`, { password })
+      setPassword('')
       setKey((n) => n + 1)
-    } catch (err) { setError((err as Error).message) }
+    } catch (err) { setUnlockError((err as Error).message) }
   }
   const src = (f: { id: string }, download: boolean) =>
     `/api/public/${token}/${meta?.type === 'folder' ? `files/${f.id}/` : ''}content${qs({ download: download ? 1 : null })}`
@@ -51,14 +55,14 @@ export function PublicPage() {
         <button className="link push" onClick={() => setLang(lang === 'es' ? 'en' : 'es')}>{lang === 'es' ? 'EN' : 'ES'}</button>
       </header>
       <main className="public-main">
-        {error && !meta?.needsPassword ? <div className="card center"><h2>{error}</h2></div>
+        {error ? <div className="card center"><h2>{error}</h2></div>
           : !meta ? <div className="spinner" />
           : meta.needsPassword ? (
             <form className="card stack narrow" onSubmit={unlock}>
               <Lock size={32} className="accent" />
               <h2>{t('Este enlace está protegido')}</h2>
               <p className="muted">{t('{owner} compartió «{name}» contigo.', { owner: meta.owner ?? '', name: meta.name })}</p>
-              {error && <div className="alert error">{error}</div>}
+              {unlockError && <div className="alert error">{unlockError}</div>}
               <input type="password" placeholder={t('Contraseña')} value={password} onChange={(e) => setPassword(e.target.value)} autoFocus required />
               <button className="btn btn-primary">{t('Desbloquear')}</button>
             </form>
@@ -83,7 +87,7 @@ export function PublicPage() {
               </nav>
               <table className="ftable plain">
                 <tbody>
-                  {meta.folders?.map((f) => <tr key={f.id} onClick={() => setFolderId(f.id)} className="clickable"><td><div className="name-cell"><FolderGlyph color={f.color} icon={f.icon} size={18} /> {f.name}</div></td><td className="muted small num">{t('{n} elementos', { n: f.itemCount })}</td><td /></tr>)}
+                  {meta.folders?.map((f) => <tr key={f.id} onClick={() => setFolderId(f.id)} className="clickable"><td><div className="name-cell"><FolderGlyph color={f.color} icon={f.icon} size={18} /> {f.name}</div></td><td className="muted small num">{(f.itemCount === 1 ? t('1 elemento') : t('{n} elementos', { n: f.itemCount }))}</td><td /></tr>)}
                   {meta.files?.map((f, i) => (
                     <tr key={f.id}>
                       <td><div className="name-cell"><FileIcon kind={f.kind} /> {f.name}</div></td>

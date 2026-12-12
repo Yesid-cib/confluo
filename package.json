@@ -1,7 +1,7 @@
 {
   "name": "confluo",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Une varias cuentas de almacenamiento (Google Drive, S3, WebDAV, disco local) en un solo drive autoalojado.",
   "license": "Apache-2.0",
   "workspaces": [

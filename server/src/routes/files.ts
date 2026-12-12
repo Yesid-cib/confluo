@@ -190,7 +190,7 @@ filesRouter.post('/files/:id/copy', h(async (req, res) => {
   const stream: Readable = await openContent(file)
   const ownCopy = file.user_id === user.id
   const base = file.name.replace(/(\.[^.]*)?$/, (ext) => ` (copia)${ext}`)
-  const copy = await storeFile({ ownerId: user.id, actorId: user.id, stream, name: ownCopy ? base : file.name, mime: file.mime, sizeHint: file.size, folderId: ownCopy ? file.folder_id : null })
+  const copy = await storeFile({ ownerId: user.id, actorId: user.id, stream, name: ownCopy ? base : file.name, mime: file.mime, sizeHint: file.size, folderId: ownCopy ? file.folder_id : null, abortOnError: true })
   res.status(201).json(fileView(copy, {}, req.user!.id))
 }))
 
@@ -351,7 +351,7 @@ export async function streamZip(res: import('express').Response, entries: { file
       stream.once('error', () => resolve(false))
       res.once('close', () => resolve(false))
     })
-    if (!ok || res.destroyed) { zip.abort(); return res.destroy() }
+    if (!ok || res.destroyed) { stream.destroy(); zip.abort(); return res.destroy() }
   }
   await zip.finalize()
 }

@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 
 function loadDotEnv() {
@@ -12,6 +13,36 @@ function loadDotEnv() {
   }
 }
 loadDotEnv()
+
+/**
+ * TRUST_PROXY: which reverse proxies may tell Confluo the real address of the client (X-Forwarded-For).
+ * Empty: "loopback", a proxy on this same machine. A number: that many proxy hops. Otherwise the
+ * proxies' addresses or ranges, comma separated ("10.0.0.5, 172.16.0.0/12", "uniquelocal"...).
+ * "false" trusts none. "true" trusts every client, so anyone could fake their address: it is
+ * accepted, with a warning. Anything else stops the server with a clear message instead of
+ * silently trusting the wrong peer (Express would read "1" as the address 0.0.0.1).
+ */
+export function parseTrustProxy(raw: string | undefined): boolean | number | string {
+  const v = (raw ?? '').trim()
+  if (!v) return 'loopback'
+  if (/^(false|no|off)$/i.test(v)) return false
+  if (/^(true|yes|on)$/i.test(v)) {
+    console.warn('[security] TRUST_PROXY=true: cualquier cliente puede falsear su dirección IP y esquivar los límites de intentos. Indica mejor la IP o la red de tu proxy.')
+    return true
+  }
+  if (/^\d{1,2}$/.test(v)) return Number(v)
+  const valid = (entry: string) => {
+    if (['loopback', 'linklocal', 'uniquelocal'].includes(entry)) return true
+    const [ip, bits, extra] = entry.split('/')
+    if (extra !== undefined || !net.isIP(ip)) return false
+    return bits === undefined || /^\d{1,3}$/.test(bits) || net.isIPv4(bits)
+  }
+  const entries = v.split(',').map((s) => s.trim().toLowerCase())
+  if (!entries.every(valid)) {
+    throw new Error(`TRUST_PROXY no es válido ("${v}"). Usa la IP o la red de tu proxy (p. ej. 10.0.0.5 o 172.16.0.0/12), "loopback", un número de saltos o déjalo vacío.`)
+  }
+  return entries.join(',')
+}
 
 const num = (v: string | undefined, d: number) => (v && !Number.isNaN(Number(v)) ? Number(v) : d)
 const bool = (v: string | undefined, d: boolean) => (v === undefined || v === '' ? d : ['1', 'true', 'yes'].includes(v.toLowerCase()))
@@ -58,6 +89,7 @@ export const config = {
   localRoots: (process.env.LOCAL_ROOTS || '').split(',').map((s) => s.trim()).filter(Boolean).map((p) => path.resolve(p)),
   webDist: path.resolve(process.env.WEB_DIST || path.join(import.meta.dirname, '..', '..', 'web', 'dist')),
   secureCookies: bool(process.env.SECURE_COOKIES, (process.env.PUBLIC_URL || '').startsWith('https://')),
+  trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   quotaStaleMs: 5 * 60_000,
   /** Encrypt file contents before they reach any provider (Google Drive, S3, WebDAV, local disk). */
   encryptFiles: bool(process.env.ENCRYPT_FILES, true),

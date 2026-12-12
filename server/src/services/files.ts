@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import { Transform, type Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { pipeline as link } from 'node:stream'
 import type { Request, Response } from 'express'
 import { config } from '../config.js'
 import { all, logActivity, now, one, run } from '../db.js'
@@ -93,9 +94,20 @@ export interface StoreInput {
   estimate?: number
   folderId: string | null
   accountId?: string | null
+  /** The input comes from a storage provider: on any failure close it rather than draining it. */
+  abortOnError?: boolean
 }
 
 export async function storeFile(input: StoreInput): Promise<FileRow> {
+  try {
+    return await storeFileInner(input)
+  } catch (e) {
+    if (input.abortOnError) input.stream.destroy()
+    throw e
+  }
+}
+
+async function storeFileInner(input: StoreInput): Promise<FileRow> {
   const name = safeName(input.name)
   const mime = input.mime || 'application/octet-stream'
   const estimate = input.sizeHint ?? input.estimate ?? 0
@@ -155,6 +167,14 @@ export async function storeFile(input: StoreInput): Promise<FileRow> {
   }
 }
 
+const INLINE = new RegExp('^(' + [
+  'image/(png|apng|jpeg|pjpeg|gif|webp|avif|bmp|x-ms-bmp|x-icon|vnd\\.microsoft\\.icon|heic|heif|tiff)',
+  'video/(mp4|webm|ogg|quicktime|x-matroska|3gpp|mpeg)',
+  'audio/(mpeg|mp3|mp4|x-m4a|m4a|ogg|opus|wav|wave|x-wav|webm|flac|x-flac|aac|3gpp)',
+  'application/(pdf|json)', 'text/(plain|csv|markdown)',
+].join('|') + ')$')
+export const inlineSafe = (mime: string) => INLINE.test(String(mime).toLowerCase())
+
 function parseRange(header: string | undefined, size: number) {
   if (!header || size === 0) return null
   const m = header.match(/^bytes=(\d*)-(\d*)$/)
@@ -181,8 +201,9 @@ export async function sendFile(req: Request, res: Response, file: FileRow, opts:
     res.status(416).setHeader('Content-Range', `bytes */${file.size}`)
     return res.end()
   }
-  // Inline rendering of active content (HTML/SVG/XML) on our origin would allow script injection.
-  const risky = /html|svg|xml|javascript/i.test(file.mime)
+  // Only types a browser displays without running anything are served inline; everything else
+  // (HTML, SVG, XML, scripts, unknown types...) can only be downloaded, as an opaque file.
+  const risky = !inlineSafe(file.mime)
   const download = opts.download || risky
   res.setHeader('Accept-Ranges', 'bytes')
   res.setHeader('Content-Type', risky ? 'application/octet-stream' : file.mime)
@@ -226,14 +247,13 @@ export async function openContent(file: FileRow, account?: AccountRow, range?: {
   const key = unwrapFileKey(file.enc)
   if (file.size === 0) {
     const raw = await driverFor(account).download(file.object_key)
-    return raw.pipe(decryptStream(key, 0, 0, 0, -1))
+    return link(raw, decryptStream(key, 0, 0, 0, -1), () => undefined)
   }
   const r = encryptedRange(file.size, start, end)
   const whole = r.start === 0 && r.end === encryptedSize(file.size) - 1
   const raw = await driverFor(account).download(file.object_key, whole ? undefined : { start: r.start, end: r.end })
-  const plain = decryptStream(key, file.size, r.first, start, end)
-  raw.on('error', (e) => plain.destroy(e))
-  return raw.pipe(plain)
+  // Linked both ways: an error upstream reaches the reader, and a reader that goes away stops the provider.
+  return link(raw, decryptStream(key, file.size, r.first, start, end), () => undefined)
 }
 
 /** Removes the stored bytes and the index row. */
@@ -258,7 +278,7 @@ export async function transferFile(file: FileRow, target: AccountRow) {
   // Raw copy: an encrypted object stays encrypted with the same key.
   const { key } = await driverFor(target).upload({
     stream, name: file.enc ? OPAQUE_NAME : file.name, mime: file.enc ? OPAQUE_MIME : file.mime, size: file.enc ? encryptedSize(file.size) : file.size,
-  })
+  }).catch((e) => { stream.destroy(); throw e })
   run('UPDATE files SET account_id = ?, object_key = ?, updated_at = ? WHERE id = ?', [target.id, key, now(), file.id])
   adjustUsage(target.id, file.size)
   adjustUsage(source.id, -file.size)

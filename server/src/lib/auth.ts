@@ -10,7 +10,13 @@ export interface ApiKeyInfo { id: string; scopes: string[] }
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
-    interface Request { user?: AuthUser; apiKey?: ApiKeyInfo }
+    interface Request {
+      user?: AuthUser
+      apiKey?: ApiKeyInfo
+      /** Signed in with a session cookie: its id, and when the person last proved who they are. */
+      sessionId?: string
+      authAt?: number
+    }
   }
 }
 
@@ -29,8 +35,8 @@ export function parseCookies(req: Request): Record<string, string> {
 export function createSession(res: Response, req: Request, userId: string) {
   const token = randomToken(32)
   const expires = new Date(Date.now() + config.sessionDays * 86400_000)
-  run('INSERT INTO sessions (id, user_id, token_hash, user_agent, ip, expires_at, last_seen_at, created_at) VALUES (?,?,?,?,?,?,?,?)', [
-    newId(), userId, sha256(token), String(req.headers['user-agent'] ?? '').slice(0, 300), req.ip ?? null, expires.toISOString(), now(), now(),
+  run('INSERT INTO sessions (id, user_id, token_hash, user_agent, ip, expires_at, last_seen_at, created_at, auth_at) VALUES (?,?,?,?,?,?,?,?,?)', [
+    newId(), userId, sha256(token), String(req.headers['user-agent'] ?? '').slice(0, 300), req.ip ?? null, expires.toISOString(), now(), now(), now(),
   ])
   res.cookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: config.secureCookies, expires, path: '/' })
 }
@@ -41,11 +47,11 @@ export function destroySession(req: Request, res: Response) {
   res.clearCookie(SESSION_COOKIE, { path: '/' })
 }
 
-function userFromSession(req: Request): AuthUser | null {
+function userFromSession(req: Request): { user: AuthUser; sid: string; authAt: number } | null {
   const token = parseCookies(req)[SESSION_COOKIE]
   if (!token) return null
   const row = one<any>(
-    `SELECT s.id sid, s.expires_at, s.last_seen_at, s.created_at, u.id, u.name, u.email, u.role FROM sessions s JOIN users u ON u.id = s.user_id
+    `SELECT s.id sid, s.expires_at, s.last_seen_at, s.created_at, s.auth_at, u.id, u.name, u.email, u.role FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND u.status = 'active'`,
     [sha256(token)],
   )
@@ -58,13 +64,42 @@ function userFromSession(req: Request): AuthUser | null {
   if (Date.now() - Date.parse(row.last_seen_at) > 3600_000) {
     run('UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?', [now(), new Date(Date.now() + config.sessionDays * 86400_000).toISOString(), row.sid])
   }
-  return { id: row.id, name: row.name, email: row.email, role: row.role }
+  return { user: { id: row.id, name: row.name, email: row.email, role: row.role }, sid: row.sid, authAt: Date.parse(row.auth_at ?? row.created_at) }
 }
 
 /** Loads the user when present; never fails. */
 export function loadUser(req: Request, _res: Response, next: NextFunction) {
-  req.user = userFromSession(req) ?? undefined
+  const s = userFromSession(req)
+  req.user = s?.user
+  req.sessionId = s?.sid
+  req.authAt = s?.authAt
   next()
+}
+
+/**
+ * "Sudo mode": actions that would let someone who got hold of a signed-in browser keep or widen
+ * their access (API keys, two-factor setup, linking a Google account, administration, backups) need
+ * the person to have signed in, or re-confirmed with their password, a code or Google, in the last
+ * few minutes.
+ */
+export const RECENT_AUTH_MS = 15 * 60_000
+export const hasRecentAuth = (req: Request) =>
+  !!req.sessionId && req.authAt !== undefined && Number.isFinite(req.authAt) && Date.now() - req.authAt < RECENT_AUTH_MS
+
+export function requireRecentAuth(req: Request, _res: Response, next: NextFunction) {
+  if (!req.user) return next(new HttpError(401, 'UNAUTHENTICATED', 'Sign in required'))
+  if (!hasRecentAuth(req)) return next(new HttpError(403, 'REAUTH_REQUIRED', 'Confirm it is you to continue'))
+  next()
+}
+
+export const assertRecentAuth = (req: Request) => {
+  if (!hasRecentAuth(req)) throw new HttpError(403, 'REAUTH_REQUIRED', 'Confirm it is you to continue')
+}
+
+export function markReauth(req: Request) {
+  if (!req.sessionId) return
+  run('UPDATE sessions SET auth_at = ? WHERE id = ?', [now(), req.sessionId])
+  req.authAt = Date.now()
 }
 
 export function requireUser(req: Request, _res: Response, next: NextFunction) {

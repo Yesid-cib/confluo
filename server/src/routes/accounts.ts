@@ -12,6 +12,7 @@ import { getPolicy, savePolicy, storageSummary, ROUTING_MODES, FILE_KINDS, type 
 import { OPAQUE_NAME, transferFile } from '../services/files.js'
 import type { FileRow } from '../services/access.js'
 import { kindOf } from '../services/routing.js'
+import { cleanMime } from './uploads.js'
 
 export const accountsRouter = Router()
 
@@ -119,7 +120,7 @@ accountsRouter.post('/:id/import', h(async (req, res) => {
     try { name = safeName(displayNameFromKey(o.name)) } catch { name = `importado-${newId().slice(0, 8)}` }
     const t = o.modified ?? now()
     run(`INSERT INTO files (id, user_id, account_id, folder_id, object_key, name, mime, size, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`, [
-      newId(), req.user!.id, acc.id, null, o.key, name, o.mime || guessMime(name), o.size, t, t,
+      newId(), req.user!.id, acc.id, null, o.key, name, cleanMime(o.mime, name), o.size, t, t,
     ])
     imported++
   }

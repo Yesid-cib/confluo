@@ -1,13 +1,13 @@
 import { api, type ApiError } from './api'
 
-export interface GoogleResult { status: 'done' | 'error' | 'cancelled'; mfa?: boolean; email?: string; accountId?: string | null; limited?: boolean; error?: string }
+export interface GoogleResult { status: 'done' | 'error' | 'cancelled'; mfa?: boolean; email?: string; accountId?: string | null; limited?: boolean; reauth?: boolean; error?: string }
 
 /**
  * "Entrar con Google" / "Conectar Google Drive" on the device that runs Confluo (no Google Cloud
  * project: the server uses rclone). Must be called straight from a click, so the browser allows the
  * Google window. `onWaiting` gets the sign-in address in case the window was blocked anyway.
  */
-export function googleOnDevice(flow: 'login' | 'connect', opts: { onWaiting?: (url: string, cancel: () => void) => void; signal?: { cancelled: boolean } } = {}): Promise<GoogleResult> {
+export function googleOnDevice(flow: 'login' | 'connect' | 'reauth', opts: { onWaiting?: (url: string, cancel: () => void) => void; signal?: { cancelled: boolean } } = {}): Promise<GoogleResult> {
   // Open the window now (inside the click); it is pointed at Google once the server is ready.
   const win = window.open('', '_blank')
   if (win) {
@@ -61,6 +61,10 @@ export function googleErrorText(t: (s: string, v?: Record<string, string | numbe
     case 'expired': return t('El inicio de sesión con Google caducó. Inténtalo de nuevo.')
     case 'drive_scope_missing': return t('Google no dio permiso para usar Drive. Vuelve a intentarlo y marca la casilla de Google Drive.')
     case 'access_denied': return t('Cancelaste el acceso en Google.')
+    case 'setup_code': return t('Escribe el código de configuración correcto para crear la primera cuenta.')
+    case 'reauth': return t('Por seguridad, confirma que eres tú y vuelve a intentarlo.')
+    case 'reauth_other_account': return t('Esa no es la cuenta de Google con la que entras en Confluo.')
+    case 'too_many': return t('Demasiados intentos. Espera unos minutos.')
     default: return t('No se pudo iniciar sesión con Google ({e})', { e: code })
   }
 }

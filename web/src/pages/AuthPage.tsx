@@ -1,5 +1,5 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom'
 import { Cloud, HardDrive, KeyRound, Server, Share2 } from 'lucide-react'
 import { api, type ApiError } from '../lib/api'
 import { useSession, useToast } from '../lib/app'
@@ -12,7 +12,11 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const { t, lang, setLang } = useI18n()
   const { refresh, server } = useSession()
   const [params] = useSearchParams()
-  const [form, setForm] = useState({ name: '', email: '', password: '' })
+  const location = useLocation()
+  const [form, setForm] = useState({ name: '', email: '', password: '', setupCode: '' })
+  // A fresh server: the first account (the administrator's) is created here.
+  const setup = !!server?.setup
+  const needCode = !!server?.setupCodeRequired
   const googleError = params.get('error')
   const [error, setError] = useState(googleError ? googleErrorText(t, googleError, server?.maxGoogleAccounts) : '')
   const [gWait, setGWait] = useState<null | { url: string; cancel: () => void }>(null)
@@ -46,7 +50,8 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
         await refresh()
         return
       }
-      const r = await api.post<{ mfa?: boolean; pending?: boolean }>(mode === 'login' ? '/auth/login' : '/auth/register', form)
+      const { setupCode, ...fields } = form
+      const r = await api.post<{ mfa?: boolean; pending?: boolean }>(mode === 'login' ? '/auth/login' : '/auth/register', mode === 'register' && needCode ? { ...fields, setupCode } : fields)
       if (r?.mfa) { setMfa(true); return }
       if (r?.pending) { setPending(true); return }
       await refresh()
@@ -60,6 +65,8 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
       setBusy(false)
     }
   }
+  if (setup && mode === 'login' && !mfa) return <Navigate to={`/register${location.search}`} replace />
+  const googleHref = `/api/oauth/google/start?flow=login${needCode ? `&setup=${encodeURIComponent(form.setupCode)}` : ''}`
   return (
     <div className="auth">
       <div className="auth-art">
@@ -85,8 +92,14 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
           </div>
         ) : (
         <form className="card stack" onSubmit={submit}>
-          <h2>{mfa ? <><KeyRound size={20} /> {t('Verificación en dos pasos')}</> : mode === 'login' ? t('Iniciar sesión') : t('Crear cuenta')}</h2>
+          <h2>{mfa ? <><KeyRound size={20} /> {t('Verificación en dos pasos')}</> : mode === 'login' ? t('Iniciar sesión') : setup ? t('Configura Confluo') : t('Crear cuenta')}</h2>
+          {setup && !mfa && <p className="muted small">{t('Este servidor aún no tiene cuentas. La que crees ahora será la del administrador.')}</p>}
           {error && <div className="alert error">{error}</div>}
+          {needCode && !mfa && (
+            <Field label={t('Código de configuración')} hint={t('Lo muestra el servidor al arrancar (también está en el archivo .setup-code de su carpeta de datos). Desde el propio equipo no hace falta.')}>
+              <input className="code-input" value={form.setupCode} onChange={(e) => setForm({ ...form, setupCode: e.target.value })} required autoComplete="off" spellCheck={false} maxLength={40} placeholder="XXXX-XXXX-XXXX-XXXX" />
+            </Field>
+          )}
           {mfa ? (
             <>
               <p className="muted small">{t('Escribe el código de 6 dígitos de tu app de autenticación, o uno de tus códigos de recuperación.')}</p>
@@ -98,7 +111,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
           {(server?.googleLogin || googleHere) && (
             <>
               {server?.googleLogin
-                ? <a className="btn btn-google wide" href="/api/oauth/google/start?flow=login"><GoogleG />{t('Continuar con Google')}</a>
+                ? <a className="btn btn-google wide" href={googleHref} onClick={(e) => { if (needCode && !form.setupCode.trim()) { e.preventDefault(); setError(t('Escribe el código de configuración correcto para crear la primera cuenta.')) } }}><GoogleG />{t('Continuar con Google')}</a>
                 : <button type="button" className="btn btn-google wide" disabled={!!gWait} onClick={googleLogin}><GoogleG />{gWait ? t('Esperando a Google…') : t('Continuar con Google')}</button>}
               {gWait && (
                 <p className="small muted center">

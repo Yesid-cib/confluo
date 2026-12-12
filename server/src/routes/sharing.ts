@@ -1,13 +1,13 @@
 import { Router } from 'express'
 import { all, logActivity, now, one, run } from '../db.js'
 import { hashPassword, newId, randomToken, sha256, sign, verifyPassword, verifySigned } from '../lib/crypto.js'
-import { RateLimiter } from '../lib/limit.js'
+import { RateLimiter, clientKey } from '../lib/limit.js'
 import { parseCookies } from '../lib/auth.js'
 import { config } from '../config.js'
 import type { Request } from 'express'
 import { HttpError, badRequest, forbidden, h, notFound, optNum, q, str } from '../lib/http.js'
 import { descendantFolderIds, loadFile, loadFolder, type FileRow, type FolderRow } from '../services/access.js'
-import { fileView, folderView, sendFile } from '../services/files.js'
+import { fileView, folderView, inlineSafe, sendFile } from '../services/files.js'
 import { streamZip } from './files.js'
 
 /* ---------------- Share links (owner side) ---------------- */
@@ -35,7 +35,7 @@ async function applyOptions(b: any) {
   if (expiresAt && Number.isNaN(expiresAt.getTime())) throw badRequest('Invalid expiry date')
   const maxDownloads = optNum(b.maxDownloads)
   return {
-    password_hash: b.password ? await hashPassword(str(b.password, 'Password', { min: 4, max: 200 })) : null,
+    password_hash: b.password ? await hashPassword(str(b.password, 'Password', { min: 8, max: 200 })) : null,
     expires_at: expiresAt?.toISOString() ?? null,
     max_downloads: maxDownloads && maxDownloads > 0 ? Math.floor(maxDownloads) : null,
     allow_download: b.allowDownload !== false,
@@ -103,9 +103,11 @@ const passwordVersion = (s: { password_hash: string | null }) => sha256(s.passwo
 
 const limitReached = (s: any) => s.max_downloads !== null && s.download_count >= s.max_downloads
 
-/** Formats a browser can show without handing over a reusable copy in a different way than "download". */
-const previewable = (mime: string) =>
-  !/html|svg|xml|javascript/i.test(mime) && (/^(image|video|audio)\//.test(mime) || mime === 'application/pdf' || /^text\/(plain|markdown|csv)$/.test(mime))
+/**
+ * Formats a browser can show without handing over a reusable copy in a different way than "download".
+ * Exactly the types sendFile serves inline: anything else would arrive as an attachment, a download.
+ */
+const previewable = (mime: string) => inlineSafe(mime) && mime !== 'application/json'
 
 const publicFile = (f: FileRow) => {
   const v = fileView(f)
@@ -139,13 +141,16 @@ publicRouter.get('/:token', h((req, res) => {
 }))
 
 const unlockLimit = new RateLimiter(8, 10 * 60_000)
+// Per link, whatever the number of addresses guessing: a botnet cannot try the password faster.
+const unlockPerLink = new RateLimiter(30, 10 * 60_000)
 publicRouter.post('/:token/unlock', h(async (req, res) => {
   const { s } = loadShare(String(req.params.token))
   if (!s.password_hash) return res.json({ ok: true })
-  const k = `${req.ip}|${s.id}`
-  if (unlockLimit.blocked(k)) throw new HttpError(429, 'TOO_MANY_ATTEMPTS', 'Too many attempts, wait a few minutes')
+  const k = `${clientKey(req.ip)}|${s.id}`
+  if (unlockLimit.blocked(k) || unlockPerLink.blocked(s.id)) throw new HttpError(429, 'TOO_MANY_ATTEMPTS', 'Too many attempts, wait a few minutes')
   if (!(await verifyPassword(String(req.body?.password ?? '').slice(0, 200), s.password_hash))) {
     unlockLimit.hit(k)
+    unlockPerLink.hit(s.id)
     throw new HttpError(401, 'WRONG_PASSWORD', 'Wrong password')
   }
   unlockLimit.reset(k)
@@ -230,8 +235,12 @@ invitesRouter.get('/items', (req, res) => {
   res.json({ folders, files })
 })
 
+const inviteLimit = new RateLimiter(30, 10 * 60_000)
+
 invitesRouter.post('/', h((req, res) => {
   const user = req.user!
+  if (inviteLimit.blocked(user.id)) throw new HttpError(429, 'TOO_MANY_ATTEMPTS', 'Too many attempts, wait a few minutes')
+  inviteLimit.hit(user.id)
   const email = str(req.body?.email, 'Email', { max: 190 }).toLowerCase()
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw badRequest('Invalid email address')
   if (email === user.email.toLowerCase()) throw badRequest('You already own this item')

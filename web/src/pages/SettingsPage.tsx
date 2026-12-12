@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Check, Copy, Download, KeyRound, Laptop, Lock, Shield, ShieldCheck, Trash2, UserX } from 'lucide-react'
 import QRCode from 'qrcode'
-import { api } from '../lib/api'
+import { api, triggerDownload } from '../lib/api'
 import { bus, useAsync, useSession, useToast } from '../lib/app'
 import { ago, bytes, date } from '../lib/format'
 import { useI18n } from '../lib/i18n'
@@ -239,7 +239,12 @@ function Users() {
 
 function System() {
   const { t } = useI18n()
+  const toast = useToast()
   const { data } = useAsync(() => api.get<any>('/admin/system'), [])
+  // The server hands out a one-time link once the request is confirmed as recent.
+  const backup = async () => {
+    try { triggerDownload((await api.post<{ url: string }>('/admin/backup')).url) } catch (err) { toast((err as Error).message, 'error') }
+  }
   if (!data) return null
   return (
     <div className="card stack">
@@ -254,7 +259,7 @@ function System() {
         <dt>{t('Cifrado de archivos')}</dt><dd>{data.encryptFiles ? <span className="chip ok"><Lock size={12} /> AES-256-GCM</span> : t('Desactivado')}</dd>
         <dt>{t('Totales')}</dt><dd>{t('{u} usuarios · {f} archivos · {a} cuentas', { u: data.counts.users, f: data.counts.files, a: data.counts.accounts })}</dd>
       </dl>
-      <div className="inline"><a className="btn" href="/api/admin/backup"><Download size={16} /> {t('Descargar copia de la base de datos')}</a><span className="muted small">{t('Las credenciales y las claves de los archivos siguen cifradas con ENCRYPTION_KEY: guarda esa clave aparte, sin ella no se pueden recuperar los archivos.')}</span></div>
+      <div className="inline"><button className="btn" onClick={backup}><Download size={16} /> {t('Descargar copia de la base de datos')}</button><span className="muted small">{t('Las credenciales y las claves de los archivos siguen cifradas con ENCRYPTION_KEY: guarda esa clave aparte, sin ella no se pueden recuperar los archivos.')}</span></div>
     </div>
   )
 }

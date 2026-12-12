@@ -11,7 +11,7 @@ Version:        %{confluo_version}
 Release:        1%{?dist}
 Summary:        Une varias cuentas de almacenamiento en un solo drive autoalojado
 License:        Apache-2.0
-URL:            https://github.com/zenhosta/9drive
+URL:            https://github.com/Yesid-cib/confluo
 Source0:        confluo-%{version}-linux-%{confluo_arch}.tar.gz
 ExclusiveArch:  %{rpm_arch}
 AutoReqProv:    no
@@ -97,6 +97,18 @@ exit 0
 %dir %attr(0700,confluo,confluo) /var/lib/confluo
 
 %changelog
+* Mon Dec 07 2026 Confluo <confluo@localhost> - 1.2.1-1
+- Seguridad (ronda 5): solo responde a sus propios nombres (protección contra DNS rebinding).
+- El primer administrador necesita un código de configuración si se crea desde otro equipo.
+- Las acciones delicadas piden confirmar la identidad si la sesión tiene más de 15 minutos.
+- Procesos de rclone limitados y repartidos de forma justa; cerrar una descarga a medias ya no deja
+  procesos colgados. Lector WebDAV lineal y límites de intentos por red IPv6 y por cuenta.
+- Hash de contraseñas más costoso (scrypt p=5); los antiguos se actualizan al entrar.
+- TRUST_PROXY: vacío ya no impide arrancar, "1" son saltos y un valor erróneo se explica.
+- Enlaces con contraseña: tras un intento fallido, la contraseña correcta ya abre el archivo.
+- Actividad: las confirmaciones de identidad, la verificación en dos pasos y la administración
+  se muestran con texto legible.
+
 * Mon Dec 07 2026 Confluo <confluo@localhost> - 1.2.0-1
 - Google Drive sin proyecto de Google Cloud (a través de rclone), hasta 4 cuentas de Google.
 - "Pasar desde Google Drive": copia o mueve archivos y carpetas a Confluo.

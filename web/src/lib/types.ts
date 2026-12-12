@@ -1,9 +1,19 @@
 export type Kind = 'image' | 'video' | 'audio' | 'document' | 'archive' | 'code' | 'other'
 export type Role = 'owner' | 'editor' | 'viewer'
 
-export interface User { id: string; name: string; email: string; role: 'admin' | 'user' }
+export interface User {
+  id: string; name: string; email: string; role: 'admin' | 'user'
+  /** Ways this person can confirm who they are before a sensitive action. */
+  hasPassword?: boolean; twoFactor?: boolean; linkedGoogle?: boolean
+}
 export interface ServerInfo {
-  registration: boolean; registrationMode?: 'open' | 'approval' | 'closed'; googleLogin: boolean; maxUploadBytes: number; version: string
+  registration: boolean; registrationMode?: 'open' | 'approval' | 'closed'; googleLogin: boolean; maxUploadBytes: number
+  /** Only sent to signed-in people. */
+  version?: string
+  /** No account exists yet: the first one becomes the administrator. */
+  setup?: boolean
+  /** Creating that first account from this browser needs the setup code from the server log. */
+  setupCodeRequired?: boolean
   /** Google without a Google Cloud project (rclone is installed on the server). */
   googleLocal?: boolean
   /** This browser runs on the same device as the server (needed for googleLocal). */

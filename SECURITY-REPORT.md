@@ -1,6 +1,6 @@
 # Informe de seguridad — Confluo
 
-**Fecha:** 6–7 de diciembre de 2026 (cuatro rondas) · **Alcance:** servidor (`server/`), interfaz web (`web/`) y dependencias.
+**Fecha:** 6–7 de diciembre de 2026 (cinco rondas) · **Alcance:** servidor (`server/`), interfaz web (`web/`) y dependencias.
 **Método:** revisión manual del código y pruebas de ataque automatizadas.
 
 Cada vulnerabilidad se reprodujo **antes** de corregirla con un test que intenta el ataque (`server/test/security.test.ts`). El test solo pasa si el ataque queda bloqueado.
@@ -11,6 +11,7 @@ Cada vulnerabilidad se reprodujo **antes** de corregirla con un test que intenta
 | Ronda 2 (`security2.test.ts`) | **2 / 11** superadas | **11 / 11** |
 | Ronda 3 (`security3.test.ts`, capas nuevas) | — | **10 / 10** |
 | Ronda 4 (`google-local.test.ts`, Google sin Google Cloud) | — | **12 / 12** |
+| Ronda 5 (`security5.test.ts`, versión 1.2.1) | 4 ataques repetidos contra la 1.2.0 publicada: **los 4 funcionaban** | **27 / 27**; los 4 ataques, bloqueados |
 | Pruebas funcionales (`api.test.ts`) | 18 / 18 | 18 / 18 (sin regresiones) |
 | `npm audit` | 3 avisos (moderados) | **0 vulnerabilidades** |
 | Errores en consola del navegador (con la nueva CSP) | — | 0 |
@@ -98,6 +99,54 @@ Riesgos que quedan:
 - **Equipos con varios usuarios del sistema:** cualquiera que tenga sesión en el mismo equipo cuenta como «local» y puede iniciar un acceso con Google. Nunca abras un enlace `http://127.0.0.1:53682/…` que te haya enviado otra persona.
 - **Quien controle el equipo controla la cuenta.** Si el equipo es el servidor, activa el **cifrado de disco** (LUKS en Fedora) y una contraseña de sesión: así protegen la base de datos, los tokens y `ENCRYPTION_KEY` aunque roben el equipo.
 
+## Ronda 5: atacar como lo haría alguien de fuera (versión 1.2.1)
+
+Esta ronda repasó el código que quedaba por auditar (enlaces, archivos, subidas, administración, API pública, importación y la interfaz web) y se hizo tres preguntas: qué puede hacer **una web maliciosa** que visita alguien de la casa, qué puede hacer **otro equipo de la red**, y qué puede hacer quien **consigue una sesión abierta** por un rato. Cada parche tiene una prueba que intenta el ataque (`server/test/security5.test.ts`, S01–S27).
+
+### Antes y después, medido
+
+Los mismos ataques, lanzados contra la versión 1.2.0 publicada y contra la 1.2.1, cada una en un servidor recién instalado:
+
+| Ataque | 1.2.0 | 1.2.1 |
+|---|---|---|
+| Petición con el nombre de una web ajena (`Host: ataque.example`, DNS rebinding) | **200**, y además muestra la versión exacta | **421**: no responde a nombres desconocidos |
+| Crear la primera cuenta desde otro equipo de la red, sin código | **201**: el intruso queda como **administrador** | **403** `SETUP_CODE_REQUIRED` |
+| Registrarse a través de DNS rebinding | **202** | **421** |
+| Respuesta XML hostil de un servidor WebDAV (0,72 MB) | Confluo bloqueado **11 s** (0,18 MB: 0,7 s; 0,36 MB: 2,6 s; crece al cuadrado) | **1 ms** (27 MB: 34 ms) |
+
+### Vulnerabilidades encontradas y parchadas
+
+| # | Severidad | Vulnerabilidad | Parche | Prueba |
+|---|---|---|---|---|
+| R5-01 | **Alta** | **DNS rebinding contra el propio servidor.** Confluo respondía a cualquier nombre de dominio. Una web maliciosa puede hacer que su dominio apunte a `127.0.0.1` o a la IP del servidor en tu red. Desde ese momento, el navegador de quien la visita trata a Confluo como parte de esa web y le deja leer las respuestas. Así podía usar la API desde dentro de tu casa: crear el administrador en un servidor recién instalado o **saltarse la regla de G-2** («Google solo desde el propio equipo»), porque esas peticiones llegan a `127.0.0.1` sin cabeceras de proxy. | Lista de nombres permitidos (`lib/hostguard.ts`): `localhost`, direcciones IP, el nombre del propio equipo (y `nombre.local`), el de `PUBLIC_URL` y los de la nueva variable `ALLOWED_HOSTS` (admite `*.dominio`). Cualquier otro nombre recibe **421** en todo, también en la interfaz. «Desde el propio equipo» exige ahora conexión local, HTTP/1.1, **un nombre local** y ninguna cabecera de proxy. `X-Forwarded-Host` solo se tiene en cuenta si viene de un proxy de confianza. | S04–S06 |
+| R5-02 | **Alta** | **Secuestro del servidor recién instalado.** Mientras no existe ninguna cuenta, la primera que se crea es la del administrador. Cualquiera de la red (o una web, por rebinding) podía adelantarse al dueño. | **Código de configuración** de un solo uso: 16 caracteres (80 bits). Se muestra en el registro del servidor al arrancar y se guarda en `DATA_DIR/.setup-code` con permisos `600`. Desde el propio equipo no hace falta. También se pide al entrar con Google en un servidor vacío. Se borra al crear la primera cuenta y admite 5 intentos fallidos cada 15 min por dirección. | S01–S03 |
+| R5-03 | Media‑alta | **Una sesión prestada o robada se podía convertir en acceso permanente.** Con un navegador ajeno abierto o una cookie robada se podía: crear una API key; activar la verificación en dos pasos con un móvil del atacante (el dueño se quedaba fuera); enlazar un Google del atacante para entrar cuando quisiera; o poner contraseña a una cuenta que solo usa Google. Con una cuenta de administrador, además: cambiar o borrar usuarios, tocar la configuración de Google o descargar la **copia de seguridad completa**. | **«Confirma que eres tú»:** esas acciones exigen haber entrado o haber confirmado la identidad en los **últimos 15 minutos**, con la contraseña, un código de verificación o de recuperación, o Google en el propio equipo. Si no, la interfaz pide la confirmación y repite la acción sola. Se admiten 5 intentos cada 10 min. La copia de seguridad se descarga con un enlace de un solo uso que caduca a los 2 minutos. | S07–S10 |
+| R5-04 | Media | **Bloquear Confluo con un servidor WebDAV hostil.** Cualquier usuario puede añadir un WebDAV propio. El lector de XML usaba una expresión regular de coste cuadrático (ver la tabla de arriba) y no limitaba el tamaño de la respuesta, así que también se podía llenar la memoria. | Lector lineal, respuestas de 32 MB como máximo y listados de 100 000 elementos como máximo. | S18 |
+| R5-05 | Media | **Agotar el equipo con procesos de rclone.** Cada operación con Google Drive lanzaba un proceso, sin límite. Muchas peticiones a la vez podían acabar con la memoria del servidor. | Plazas separadas para descargas, subidas y el resto de operaciones: 6, 6 y 4 (`RCLONE_MAX_TRANSFERS` y `RCLONE_MAX_OPS`). Así, copiar de una cuenta de Google a otra nunca se espera a sí misma. **Reparto justo:** una persona ocupa como mucho la mitad de las plazas y los visitantes de enlaces públicos, un tercio entre todos, de modo que nadie puede dejar al resto sin Google Drive. La cola admite 200 peticiones (cada persona, la mitad) y cada una espera 90 s como máximo; después responde 503 («inténtalo en un momento»). La salida de rclone está limitada a 64 MB. Explorar Drive admite 120 peticiones por minuto y usuario. | S17, S25, S27 |
+| R5-06 | Media | **Límites de intentos esquivables.** Con IPv6, un atacante dispone de una red /64 entera (trillones de direcciones) y cada una empezaba de cero. Una botnet tampoco tenía tope por cuenta: solo había 5 fallos por cada pareja IP+correo. | IPv6 cuenta por su red /64, y las direcciones IPv4 mapeadas, como IPv4. Nuevo tope de **30 fallos por cuenta cada 15 min**, sumando todas las IP. | S11–S12 |
+| R5-07 | Media‑baja | **Contraseñas débiles en los enlaces compartidos:** se aceptaban de 4 caracteres y el límite era por IP. | Mínimo 8 caracteres y 30 intentos por enlace cada 10 min, vengan de donde vengan. | S13 |
+| R5-08 | Media‑baja | **Mostrar en el navegador tipos no previstos.** Una lista negra decidía qué no mostrar, así que un tipo raro (por ejemplo `text/xsl` o uno inventado) se servía en línea. | Lista blanca (`inlineSafe`): solo se muestran imágenes, vídeo y audio conocidos, PDF, JSON y texto plano, CSV o Markdown. El resto se descarga como archivo opaco. La vista previa de los enlaces «sin descarga» usa la misma lista. | S15–S16 |
+| R5-09 | Baja‑media | **Hash de contraseñas por debajo de la recomendación de OWASP** (scrypt con p=1). | scrypt N=2^14, r=8, **p=5** (formato `scrypt2$`). Los hashes antiguos siguen valiendo y tardan lo mismo en comprobarse, para que el tiempo no delate cuáles son antiguos. Se actualizan solos al entrar. | S21 |
+| R5-10 | Baja | **Recorrer el directorio de usuarios con invitaciones:** la respuesta indica si un correo tiene cuenta. | 30 invitaciones por persona cada 10 min. | S14 |
+| R5-11 | Baja | **La carpeta interna «Confluo» de Google Drive**, donde están los archivos cifrados, se podía explorar, importar o mandar a la papelera desde «Pasar desde Google Drive». | Se rechaza cualquier ruta dentro de esa carpeta. | S19 |
+| R5-12 | Baja | **SSRF con direcciones IPv6 que esconden una IPv4.** Las de la forma `::ffff:` ya se bloqueaban, pero no `::127.0.0.1`, 6to4 (`2002::/16`), Teredo (`2001::/32`), NAT64 local (`64:ff9b:1::/48`), `100::/64` ni las site-local (`fec0::/10`). | Añadidas a los rangos bloqueados. | S20 |
+| R5-13 | Baja | **Comodines en la búsqueda de la API pública:** `%` y `_` actuaban como comodines de SQL, así que `%` lo devolvía todo y patrones largos resultaban costosos. No había inyección: las consultas ya usaban parámetros. | Se tratan como texto y la búsqueda se limita a 200 caracteres. | S23 |
+| R5-14 | Baja | **La versión exacta se mostraba a cualquiera**, lo que ayuda a buscar fallos conocidos. | Solo se muestra con la sesión iniciada. | S22 |
+| R5-15 | Baja | **Listados sin tope** en S3 y en Google Drive con app propia: un bucket enorme podía agotar la memoria. | 100 000 elementos como máximo por listado, igual que en WebDAV. | (revisión) |
+| R5-16 | Baja | El vínculo con el navegador en el inicio de sesión con Google **se comparaba en tiempo no constante**. | `timingSafeEqual`. | G10 |
+| R5-17 | Baja | Al pasar archivos desde Google Drive, **el tipo MIME del proveedor se aceptaba sin validar**. | Se limpia igual que en una subida (`cleanMime`). | (revisión) |
+| R5-18 | Media | **`TRUST_PROXY` mal interpretado.** Al copiar `.env.example` a `.env`, como indica la guía de Docker, `TRUST_PROXY=` quedaba vacío y **Confluo no arrancaba**. Además, `TRUST_PROXY=1`, el ejemplo del propio archivo, no significaba «un proxy» sino la dirección `0.0.0.1`. Así no se confiaba en ningún proxy y todos los usuarios compartían la IP del proxy en los límites de intentos: con 20 fallos, un atacante bloqueaba el inicio de sesión de todos. | Lector propio de la variable: vacío significa un proxy en el mismo equipo, un número son saltos y las listas de IP o redes se validan. `true` se acepta, pero con un aviso. Un valor incorrecto detiene el arranque con un mensaje claro en lugar de ignorarse. | S24 |
+| R5-19 | Media | **Procesos de rclone colgados para siempre** (ya ocurría en la 1.2.0). Con los archivos cifrados, que es lo normal, cerrar un vídeo o cancelar una descarga a medias dejaba el proceso de rclone parado pero vivo, porque solo se cerraba la parte que descifra. Lo mismo pasaba con un ZIP cancelado y con una copia, importación o traslado entre cuentas que fallaba. Cualquiera con un enlace público podía abrir y cerrar descargas hasta agotar la memoria del servidor. Con las plazas de R5-05, unos pocos vídeos cerrados habrían dejado Google Drive sin servicio. | El proveedor y el descifrado quedan unidos: cuando el lector se va, se cierra la descarga del proveedor (rclone, S3 o WebDAV). Un ZIP cancelado cierra el archivo que estaba leyendo. Una copia o importación que falla cierra su origen en vez de descargarlo entero para nada. Comprobado también al revés: sin el parche, la prueba falla. | S26, S27 |
+
+Riesgos que quedan tras la ronda 5:
+- **El tope por cuenta tiene un precio.** Quien conozca tu correo puede fallar a propósito y bloquear tu inicio de sesión **con contraseña** durante 15 minutos. Entrar con Google sigue funcionando y el bloqueo se levanta solo. Sin ese tope, una botnet podría probar contraseñas sin límite.
+- **Plazas de Google Drive:** una persona usa como mucho la mitad (3 descargas a la vez con los valores por defecto) y los visitantes de enlaces públicos comparten un tercio (2). Si compartes vídeos de Google Drive con mucha gente a la vez, sube `RCLONE_MAX_TRANSFERS`. Varias cuentas o redes coordinadas sí pueden ocupar las plazas de descarga durante un tiempo; las subidas, el resto de proveedores y el resto de Confluo siguen funcionando.
+- **Las contraseñas de enlaces creadas antes de la 1.2.1** conservan el hash antiguo, que sigue siendo scrypt, hasta que se cambien.
+- **El registro revela si un correo ya tiene cuenta** (`EMAIL_TAKEN`). El riesgo es bajo, porque las cuentas nuevas necesitan aprobación (modo por defecto) y hay un máximo de 10 registros por hora.
+- **Cuentas que solo usan Google con una app de Google propia:** para confirmar la identidad hay que cerrar sesión y volver a entrar con Google.
+- **Proxy inverso en el mismo equipo** (nginx, Caddy…): debe enviar `X-Forwarded-For` (lo hacen por defecto, salvo nginx sin configurar). Sin esa cabecera, Confluo no distingue sus peticiones de las del propio equipo. Como red de seguridad, las peticiones HTTP/1.0, que es lo que nginx usa por defecto hacia el backend, nunca cuentan como locales.
+- **Los nombres de la red local** que no sean una IP, el nombre del equipo ni `PUBLIC_URL` (por ejemplo `nas.lan`) hay que añadirlos a `ALLOWED_HOSTS`; si no, Confluo responde 421 y explica cómo hacerlo.
+
 ## Controles verificados (ya eran correctos)
 
 - **IDOR:** un usuario no puede leer, descargar, renombrar, borrar, comprimir, compartir ni sincronizar archivos o cuentas de otro (devuelve 404/403).
@@ -106,7 +155,7 @@ Riesgos que quedan:
 - **Path traversal:** los nombres `..`, `.` y `../../etc/passwd` se rechazan o se neutralizan. El driver local tiene su propia guarda de rutas.
 - **Interfaz web:** sin `innerHTML`, `eval` ni enlaces con URL controlada por el usuario. React escapa todo el contenido.
 - **Permisos de editor:** no puede mover archivos fuera del drive del propietario, ni borrar, marcar con estrella ni compartir lo que no es suyo.
-- **Secretos:** las credenciales de las cuentas se guardan cifradas (AES-256-GCM). Las contraseñas usan scrypt. Las sesiones y API keys se guardan solo como hash SHA-256. Las cookies son `httpOnly` y `SameSite=Lax`.
+- **Secretos:** las credenciales de las cuentas se guardan cifradas (AES-256-GCM). Las contraseñas usan scrypt (N=2^14, r=8, p=5 desde la 1.2.1). Las sesiones y API keys se guardan solo como hash SHA-256. Las cookies son `httpOnly` y `SameSite=Lax`.
 
 ## Riesgos residuales y recomendaciones
 
@@ -115,13 +164,14 @@ Riesgos que quedan:
 3. **"Solo ver" es de buena fe.** Lo que un navegador puede mostrar también se puede capturar. No es DRM.
 4. ~~La llave de los enlaces viaja en la URL~~ → **resuelto (D06).** Contrapartida: un enlace con contraseña incrustado en otra web (iframe) pide la contraseña, pero el navegador puede bloquear la cookie de terceros.
 5. **El servidor ve los archivos sin cifrar mientras los procesa.** No es cifrado de extremo a extremo: quien controle el servidor y su clave puede leerlos. Protege frente a los proveedores y frente al robo del disco o de copias de seguridad, sobre todo si `ENCRYPTION_KEY` se define como variable de entorno en lugar de quedarse en `DATA_DIR`.
-6. **`TRUST_PROXY`:** si lo activas sin un proxy delante, un atacante puede falsear su IP con `X-Forwarded-For` y esquivar los límites de intentos.
+6. **`TRUST_PROXY`:** si lo activas sin un proxy delante, un atacante puede falsear su IP con `X-Forwarded-For` y esquivar los límites de intentos. Si usas un proxy, actívalo y haz que envíe `X-Forwarded-For` (ver la ronda 5).
 7. **Los administradores** pueden apuntar cuentas a la red interna (por ejemplo, un MinIO local) a propósito.
 8. **Despliega siempre detrás de HTTPS** (`PUBLIC_URL=https://…`) para activar cookies `Secure` y HSTS.
+9. **Primer arranque:** crea la cuenta de administrador nada más instalar. El código de configuración solo aparece en el registro del servidor y en `DATA_DIR/.setup-code`; no lo compartas.
 
 ## Cómo repetir la prueba
 
 ```bash
-npm test          # 70 pruebas: 18 funcionales, 40 de seguridad y 12 de Google Drive (5 de ellas de seguridad)
+npm test          # 97 pruebas: 18 funcionales, 67 de seguridad y 12 de Google Drive (5 de ellas de seguridad)
 npm audit         # 0 vulnerabilidades
 ```

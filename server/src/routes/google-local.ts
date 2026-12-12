@@ -4,13 +4,15 @@
  * browsers on the server itself (the desktop app). That also means nobody on the network can start a
  * sign-in and trick someone else into approving it.
  */
+import crypto from 'node:crypto'
 import { Router, type Request } from 'express'
 import { config } from '../config.js'
 import { logActivity, now, one, run } from '../db.js'
-import { parseCookies } from '../lib/auth.js'
+import { assertRecentAuth, markReauth, parseCookies } from '../lib/auth.js'
 import { encryptJson, newId, randomToken, sha256 } from '../lib/crypto.js'
 import { HttpError, h } from '../lib/http.js'
-import { RateLimiter } from '../lib/limit.js'
+import { RateLimiter, clientKey } from '../lib/limit.js'
+import { isOnDevice } from '../lib/hostguard.js'
 import { cancelAuthorize, getAuthorize, rcloneAvailable, startAuthorize, takeToken } from '../lib/rclone.js'
 import { googleIdentity } from '../drivers/rdrive.js'
 import { GOOGLE_PROVIDERS } from '../drivers/types.js'
@@ -22,28 +24,26 @@ export const googleLocalRouter = Router()
 
 const COOKIE = 'confluo_glocal'
 const limiter = new RateLimiter(20, 10 * 60_000)
-interface Pending { flow: 'login' | 'connect'; userId: string | null; binding: string; expires: number }
+interface Pending { flow: 'login' | 'connect' | 'reauth'; userId: string | null; binding: string; expires: number }
 const pending = new Map<string, Pending>()
 
-/** True when the request comes from this same device (and not through a proxy from elsewhere). */
-export function isLoopback(req: Request) {
-  const addr = req.socket.remoteAddress ?? ''
-  const local = addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
-  return local && !req.headers['x-forwarded-for'] && !req.headers.forwarded
-}
+/** True when the request comes from a browser on this same device (and not through a proxy from elsewhere). */
+export const isLoopback = isOnDevice
 
 export const googleCount = (userId: string) =>
   one<{ n: number }>(`SELECT COUNT(*) n FROM accounts WHERE user_id = ? AND provider IN (${GOOGLE_PROVIDERS.map(() => '?').join(',')})`, [userId, ...GOOGLE_PROVIDERS])!.n
 
 googleLocalRouter.post('/start', h(async (req, res) => {
   if (!isLoopback(req)) throw new HttpError(403, 'GOOGLE_LOCAL_ONLY', 'Google sign-in without Google Cloud only works on the device that runs Confluo')
-  if (limiter.blocked(String(req.ip))) throw tooMany()
-  limiter.hit(String(req.ip))
+  if (limiter.blocked(clientKey(req.ip))) throw tooMany()
+  limiter.hit(clientKey(req.ip))
   if (!rcloneAvailable()) throw new HttpError(400, 'RCLONE_MISSING', 'Install rclone on this device first (Fedora: sudo dnf install rclone)')
-  const flow = req.body?.flow === 'connect' ? 'connect' : 'login'
+  const flow = req.body?.flow === 'connect' ? 'connect' : req.body?.flow === 'reauth' ? 'reauth' : 'login'
+  if (flow !== 'login' && !req.user) throw new HttpError(401, 'UNAUTHENTICATED', 'Sign in required')
   if (flow === 'connect') {
-    if (!req.user) throw new HttpError(401, 'UNAUTHENTICATED', 'Sign in required')
-    if (googleCount(req.user.id) >= config.maxGoogleAccounts) throw new HttpError(400, 'GOOGLE_LIMIT', `You can link up to ${config.maxGoogleAccounts} Google accounts`)
+    // A linked Google account also signs in to this Confluo account: linking one is a sensitive action.
+    assertRecentAuth(req)
+    if (googleCount(req.user!.id) >= config.maxGoogleAccounts) throw new HttpError(400, 'GOOGLE_LIMIT', `You can link up to ${config.maxGoogleAccounts} Google accounts`)
   }
   for (const [id, p] of pending) if (p.expires < Date.now()) pending.delete(id)
   const id = randomToken(18)
@@ -63,8 +63,9 @@ googleLocalRouter.post('/start', h(async (req, res) => {
 function own(req: Request, id: string) {
   const p = pending.get(id)
   const b = parseCookies(req)[COOKIE]
-  if (!p || !b || sha256(b) !== p.binding || p.expires < Date.now()) throw new HttpError(404, 'NOT_FOUND', 'Sign-in not found or expired')
-  if (p.flow === 'connect' && req.user?.id !== p.userId) throw new HttpError(404, 'NOT_FOUND', 'Sign-in not found or expired')
+  const same = !!p && !!b && crypto.timingSafeEqual(Buffer.from(sha256(b)), Buffer.from(p.binding))
+  if (!p || !same || p.expires < Date.now()) throw new HttpError(404, 'NOT_FOUND', 'Sign-in not found or expired')
+  if (p.flow !== 'login' && req.user?.id !== p.userId) throw new HttpError(404, 'NOT_FOUND', 'Sign-in not found or expired')
   return p
 }
 
@@ -90,6 +91,16 @@ googleLocalRouter.get('/:id', h(async (req, res) => {
   try { who = await googleIdentity(token) } catch { return res.json({ status: 'error', error: 'userinfo' }) }
   const externalId = `perm:${who.permissionId}`
   const linkedTo = one<{ user_id: string }>(`SELECT user_id FROM accounts WHERE provider = 'gdrive_rc' AND external_id = ? ORDER BY created_at LIMIT 1`, [externalId])
+
+  // Re-confirming who you are: the Google account must be one this person signs in with.
+  if (p.flow === 'reauth') {
+    const me = one<{ email: string; password_hash: string | null }>('SELECT email, password_hash FROM users WHERE id = ?', [p.userId])
+    const mine = linkedTo?.user_id === p.userId || (!linkedTo && !!me && !me.password_hash && me.email.toLowerCase() === who.email)
+    if (!mine) return res.json({ status: 'error', error: 'reauth_other_account' })
+    markReauth(req)
+    logActivity(p.userId, 'auth.reauth', 'user', p.userId, { with: 'google' })
+    return res.json({ status: 'done', reauth: true, email: who.email })
+  }
 
   let userId = p.userId
   let mfa = false

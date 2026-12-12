@@ -83,6 +83,7 @@ export class S3Driver implements StorageDriver {
         ContinuationToken: token,
       }))
       for (const o of page.Contents ?? []) {
+        if (out.length >= 100_000) return out // bounded: a huge bucket must not exhaust the server's memory
         if (!o.Key || o.Key.endsWith('/')) continue
         const key = this.prefix ? o.Key.slice(this.prefix.length + 1) : o.Key
         if (key.includes('/')) continue

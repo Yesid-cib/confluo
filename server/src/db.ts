@@ -189,6 +189,10 @@ const migrations: string[] = [
   ALTER TABLE users ADD COLUMN totp_last_step INTEGER;
   ALTER TABLE users ADD COLUMN recovery_codes TEXT;
   `,
+  `
+  -- Security round 5: when the person last proved who they are in this session (sign-in or re-confirmation).
+  ALTER TABLE sessions ADD COLUMN auth_at TEXT;
+  `,
 ]
 
 export function migrate() {

@@ -57,6 +57,16 @@ export function StoragePage() {
     : googleMode ? ''
       : !server?.googleLocal ? t('Instala rclone en el equipo de Confluo para conectar Google sin Google Cloud: sudo dnf install rclone')
         : t('Conecta Google desde el propio equipo donde corre Confluo')
+  // Linking a Google account is a sensitive action: confirm who you are first (if the sign-in is old),
+  // then leave for Google.
+  const connectOAuth = async () => {
+    try {
+      await api.get('/auth/recent')
+      window.location.href = '/api/oauth/google/start?flow=connect'
+    } catch (err) {
+      toast((err as Error).message, 'error')
+    }
+  }
   const connectGoogle = async () => {
     try {
       const r = await googleOnDevice('connect', { onWaiting: (url, cancel) => setGWait({ url, cancel }) })
@@ -75,7 +85,7 @@ export function StoragePage() {
       <div className="page-head"><h1>{t('Almacenamiento')}</h1></div>
       <div className="grid-cards">
         <div className="card hero-card">
-          <div className="muted small">{t('Almacenamiento compartido')} · {t('compartidos entre {n} cuentas', { n: list.length })}</div>
+          <div className="muted small">{list.length === 1 ? t('Almacenamiento de 1 cuenta') : t('Almacenamiento compartido de {n} cuentas', { n: list.length })}</div>
           <div className="hero-num">{bytes(s?.usedBytes ?? 0)} <span className="muted">/ {s?.totalBytes === null ? '∞' : bytes(s?.totalBytes ?? 0)}</span></div>
           <div className="stacked-bar">
             {list.filter((a) => a.usedBytes > 0).map((a) => (
@@ -99,7 +109,7 @@ export function StoragePage() {
         <div className="inline">
           {google.length > 0 && <button className="btn btn-primary" onClick={() => setImportFor(google[0].id)}><FolderInput size={16} /> {t('Pasar desde Google Drive')}</button>}
           {googleMode === 'oauth' && !googleFull
-            ? <a className="btn" href="/api/oauth/google/start?flow=connect"><Cloud size={16} /> Google Drive <small className="muted">{google.length}/{maxGoogle}</small></a>
+            ? <button className="btn" onClick={connectOAuth}><Cloud size={16} /> Google Drive <small className="muted">{google.length}/{maxGoogle}</small></button>
             : <button className="btn" disabled={!googleMode || googleFull || !!gWait} title={googleWhyNot} onClick={connectGoogle}><Cloud size={16} /> Google Drive <small className="muted">{google.length}/{maxGoogle}</small></button>}
           <button className="btn" onClick={() => setAdding('s3')}><Server size={16} /> S3</button>
           <button className="btn" onClick={() => setAdding('webdav')}><Server size={16} /> WebDAV</button>
@@ -122,7 +132,7 @@ export function StoragePage() {
               <ProviderIcon provider={a.provider} size={20} />
               <div className="grow">
                 <i className="acc-dot" style={{ background: accountColor(a.id) }} /><b>{a.label}</b> {a.readOnly && <span className="chip"><Lock size={11} /> {t('Solo lectura')}</span>}
-                <div className="muted small">{t(PROVIDERS[a.provider].name)} · {t('{n} archivos', { n: a.fileCount })} · {t('sincronizado')} {ago(a.quotaSyncedAt)}</div>
+                <div className="muted small">{t(PROVIDERS[a.provider].name)} · {(a.fileCount === 1 ? t('1 archivo') : t('{n} archivos', { n: a.fileCount }))} · {t('sincronizado')} {ago(a.quotaSyncedAt)}</div>
               </div>
               {busy === a.id ? <Spinner /> : (
                 <div className="menu-wrap">

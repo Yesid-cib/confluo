@@ -25,6 +25,8 @@ function splitId(id: string) {
   if (typeof id !== 'string' || id.length > 2000 || !PATH_ID.test(id)) throw new Error('Invalid Google Drive id')
   const path = id.slice(2)
   if (/[\u0000-\u001f\u007f]/.test(path) || path.startsWith('/') || path.split('/').some((p) => p === '..' || p === '.')) throw new Error('Invalid Google Drive id')
+  // Confluo's own folder holds the encrypted pieces of your files: never offered as "your" files.
+  if (id[0] === 'p' && path.split('/').filter(Boolean)[0] === APP) throw new Error('Invalid Google Drive id')
   return { remote: id[0] === 's' ? RCLONE_SHARED : RCLONE_REMOTE, path, prefix: id.slice(0, 2) }
 }
 

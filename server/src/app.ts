@@ -4,6 +4,9 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { config } from './config.js'
 import { loadUser, requireUser } from './lib/auth.js'
 import { HttpError, forbidden } from './lib/http.js'
+import { hostGuard } from './lib/hostguard.js'
+import { clientKey } from './lib/limit.js'
+import { actorContext } from './lib/rclone.js'
 import { accountsRouter, storageRouter } from './routes/accounts.js'
 import { authRouter, oauthRouter } from './routes/auth.js'
 import { driveRouter } from './routes/drive.js'
@@ -17,7 +20,7 @@ import { v1Router } from './routes/v1.js'
 export function createApp() {
   const app = express()
   app.disable('x-powered-by')
-  app.set('trust proxy', process.env.TRUST_PROXY ?? 'loopback')
+  app.set('trust proxy', config.trustProxy)
 
   app.use((req, res, next) => {
     // Public share pages and their content may be embedded on other sites (iframe embeds).
@@ -38,6 +41,9 @@ export function createApp() {
     next()
   })
 
+  // DNS rebinding: only answer to the names this server is known by (see lib/hostguard.ts).
+  app.use(hostGuard)
+
   // Anti-CSRF for every cookie-authenticated write, signed in or not (login, logout, share unlock...).
   // Cross-site pages cannot add a custom header without a CORS preflight, which this server never grants.
   app.use('/api', (req, _res, next) => {
@@ -52,6 +58,8 @@ export function createApp() {
   const json = express.json({ limit: '1mb' })
   app.use('/api', (req, res, next) => (req.path.startsWith('/uploads') || req.path.startsWith('/v1/files') ? next() : json(req, res, next)))
   app.use('/api', loadUser)
+  // Whom each rclone process is for, so that one person, or a public link, cannot take every slot.
+  app.use('/api', (req, _res, next) => actorContext.run(() => ({ key: req.user ? `u:${req.user.id}` : `ip:${clientKey(req.ip)}`, anonymous: !req.user }), next))
 
   // Public API (API keys) and public share links (no login).
   app.use('/api/v1', (_req, res, next) => { res.setHeader('Access-Control-Allow-Origin', '*'); next() }, v1Router)

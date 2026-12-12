@@ -2,56 +2,91 @@ import { Router, type Request, type Response } from 'express'
 import { VERSION } from '../version.js'
 import { config } from '../config.js'
 import { all, logActivity, now, one, run, tx } from '../db.js'
-import { createSession, destroySession, parseCookies, requireUser, SESSION_COOKIE } from '../lib/auth.js'
-import { decrypt, encrypt, hashPassword, newId, randomToken, sha256, sign, verifyPassword, verifySigned } from '../lib/crypto.js'
+import { assertRecentAuth, createSession, destroySession, markReauth, parseCookies, requireRecentAuth, requireUser, SESSION_COOKIE } from '../lib/auth.js'
+import { decrypt, encrypt, hashPassword, needsRehash, newId, randomToken, sha256, sign, verifyPassword, verifySigned } from '../lib/crypto.js'
 import { HttpError, badRequest, h, str } from '../lib/http.js'
 import { getGoogleConfig, GOOGLE_SCOPES } from '../services/google-config.js'
 import { encryptJson } from '../lib/crypto.js'
 import { syncQuota } from '../services/accounts.js'
-import { RateLimiter } from '../lib/limit.js'
+import { RateLimiter, clientKey } from '../lib/limit.js'
 import { rcloneAvailable } from '../lib/rclone.js'
-import { isLoopback } from './google-local.js'
+import { isOnDevice } from '../lib/hostguard.js'
+import { checkSetupCode, clearSetupCode } from '../lib/setup.js'
 import { assertStrongPassword } from '../lib/passwords.js'
 import { newRecoveryCodes, newTotpSecret, otpauthUrl, verifyTotp } from '../lib/totp.js'
 
 export const authRouter = Router()
 
-const userCount = () => one<{ c: number }>('SELECT COUNT(*) c FROM users')!.c
+export const userCount = () => one<{ c: number }>('SELECT COUNT(*) c FROM users')!.c
 export const registrationMode = () => (userCount() === 0 ? 'open' : config.registration)
 
 /** Creates a user. The very first account becomes an active admin; in "approval" mode others wait. */
 export function createUser(name: string, email: string, passwordHash: string | null) {
-  return tx(() => {
+  const created = tx(() => {
     if (one('SELECT 1 FROM users WHERE email = ?', [email])) throw new HttpError(409, 'EMAIL_TAKEN', 'An account with that email already exists')
     const id = newId()
     const first = userCount() === 0
     const role = first ? 'admin' : 'user'
     const status = first || config.registration === 'open' ? 'active' : 'pending'
     run('INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?,?,?,?,?,?,?)', [id, name, email.toLowerCase(), passwordHash, role, status, now()])
-    return { id, role, status }
+    return { id, role, status, first }
   })
+  if (created.first) clearSetupCode()
+  return created
+}
+
+/**
+ * Until the first account exists, only this device or someone holding the setup code (server log /
+ * DATA_DIR/.setup-code) may create it: otherwise whoever finds a fresh server first becomes its admin.
+ */
+export const setupPending = () => userCount() === 0
+const setupLimit = new RateLimiter(5, 15 * 60_000)
+export function assertSetupAllowed(req: Request, code: unknown) {
+  if (!setupPending() || isOnDevice(req)) return
+  const key = clientKey(req.ip)
+  if (setupLimit.blocked(key)) throw tooMany()
+  if (!code) throw new HttpError(403, 'SETUP_CODE_REQUIRED', 'Enter the setup code to create the first account')
+  if (!checkSetupCode(code)) {
+    setupLimit.hit(key)
+    throw new HttpError(403, 'SETUP_CODE_INVALID', 'Wrong setup code')
+  }
 }
 
 authRouter.get('/me', (req, res) => {
   const mode = registrationMode()
+  const setup = setupPending()
+  const onDevice = isOnDevice(req)
+  const u = req.user && one<{ password_hash: string | null; totp_secret: string | null }>('SELECT password_hash, totp_secret FROM users WHERE id = ?', [req.user.id])
+  const linkedGoogle = !!req.user && !!one(`SELECT 1 FROM accounts WHERE user_id = ? AND provider IN ('gdrive','gdrive_rc') LIMIT 1`, [req.user.id])
   res.json({
-    user: req.user ?? null,
-    server: { registration: mode !== 'closed', registrationMode: mode, googleLogin: !!getGoogleConfig(), googleLocal: rcloneAvailable(), onDevice: isLoopback(req), maxGoogleAccounts: config.maxGoogleAccounts, maxUploadBytes: config.maxUploadBytes, version: VERSION },
+    // How this person can re-confirm who they are when a sensitive action asks for it.
+    user: req.user && u ? { ...req.user, hasPassword: !!u.password_hash, twoFactor: !!u.totp_secret, linkedGoogle } : null,
+    server: {
+      registration: mode !== 'closed', registrationMode: mode, setup, setupCodeRequired: setup && !onDevice,
+      googleLogin: !!getGoogleConfig(), googleLocal: rcloneAvailable(), onDevice, maxGoogleAccounts: config.maxGoogleAccounts,
+      maxUploadBytes: config.maxUploadBytes,
+      // The exact version only to signed-in people: it would tell an attacker which fixes are missing.
+      ...(req.user ? { version: VERSION } : {}),
+    },
   })
 })
 
-// Abuse limits: per IP, independent of the email being tried.
+// Abuse limits: per client (an IPv6 /64 counts as one), independent of the email being tried, plus a
+// ceiling per account that no number of addresses can get around.
 const registerLimit = new RateLimiter(10, 60 * 60_000)
 const loginPerAccount = new RateLimiter(5, 10 * 60_000)
 const loginPerIp = new RateLimiter(20, 10 * 60_000)
+const loginAccountTotal = new RateLimiter(30, 15 * 60_000)
 const mfaLimit = new RateLimiter(5, 10 * 60_000)
 export const tooMany = () => new HttpError(429, 'TOO_MANY_ATTEMPTS', 'Too many attempts, try again in a few minutes')
 // Compared against when the email is unknown, so response time does not reveal which accounts exist.
 const dummyHash = hashPassword(randomToken(16))
 
 authRouter.post('/register', h(async (req, res) => {
-  if (registerLimit.blocked(String(req.ip))) throw tooMany()
-  registerLimit.hit(String(req.ip))
+  const ip = clientKey(req.ip)
+  if (registerLimit.blocked(ip)) throw tooMany()
+  registerLimit.hit(ip)
+  assertSetupAllowed(req, req.body?.setupCode)
   if (registrationMode() === 'closed') throw new HttpError(403, 'REGISTRATION_CLOSED', 'Registration is disabled on this server')
   const name = str(req.body?.name, 'Name', { max: 120 })
   const email = str(req.body?.email, 'Email', { max: 190 }).toLowerCase()
@@ -100,16 +135,20 @@ function checkSecondFactor(user: any, code: string): boolean {
 authRouter.post('/login', h(async (req, res) => {
   const email = str(req.body?.email, 'Email', { max: 190 }).toLowerCase()
   const password = str(req.body?.password, 'Password', { max: 200 })
-  const key = `${req.ip}|${email}`
-  if (loginPerAccount.blocked(key) || loginPerIp.blocked(String(req.ip))) throw tooMany()
+  const ip = clientKey(req.ip)
+  const key = `${ip}|${email}`
+  if (loginPerAccount.blocked(key) || loginPerIp.blocked(ip) || loginAccountTotal.blocked(email)) throw tooMany()
   const user = one<any>('SELECT * FROM users WHERE email = ?', [email])
   const ok = await verifyPassword(password, user?.password_hash ?? await dummyHash)
   if (!user || !user.password_hash || !ok) {
     loginPerAccount.hit(key)
-    loginPerIp.hit(String(req.ip))
+    loginPerIp.hit(ip)
+    // Counted for unknown emails too, so the limit does not reveal which accounts exist.
+    loginAccountTotal.hit(email)
     throw new HttpError(401, 'INVALID_CREDENTIALS', 'Wrong email or password')
   }
   loginPerAccount.reset(key)
+  if (needsRehash(user.password_hash)) run('UPDATE users SET password_hash = ? WHERE id = ?', [await hashPassword(password), user.id])
   if (user.status === 'pending') throw new HttpError(403, 'ACCOUNT_PENDING', 'An administrator has not approved this account yet')
   if (user.status !== 'active') throw new HttpError(403, 'ACCOUNT_DISABLED', 'This account is disabled')
   if (beginSession(req, res, user)) return res.json({ ok: true, mfa: true })
@@ -139,13 +178,41 @@ authRouter.get('/2fa', requireUser, (req, res) => {
   res.json({ enabled: !!u.totp_secret, recoveryCodesLeft: u.totp_secret ? JSON.parse(u.recovery_codes ?? '[]').length : 0 })
 })
 
-authRouter.post('/2fa/setup', requireUser, h((req, res) => {
+/* ---- Re-confirming who you are before a sensitive action ("sudo mode", see lib/auth.ts) ---- */
+
+const reauthLimit = new RateLimiter(5, 10 * 60_000)
+
+authRouter.post('/reauth', requireUser, h(async (req, res) => {
+  const uid = req.user!.id
+  if (reauthLimit.blocked(uid)) throw tooMany()
+  const u = one<any>('SELECT * FROM users WHERE id = ?', [uid])
+  const password = typeof req.body?.password === 'string' ? req.body.password.slice(0, 200) : ''
+  const code = typeof req.body?.code === 'string' ? req.body.code.slice(0, 40) : ''
+  let ok: boolean
+  if (password && u.password_hash) ok = await verifyPassword(password, u.password_hash)
+  else if (code && u.totp_secret) ok = checkSecondFactor(u, code)
+  else throw badRequest('Enter your password or a verification code', 'VALIDATION')
+  if (!ok) {
+    reauthLimit.hit(uid)
+    throw new HttpError(400, password ? 'INVALID_CREDENTIALS' : 'INVALID_CODE', password ? 'Wrong password' : 'Wrong code')
+  }
+  reauthLimit.reset(uid)
+  if (password && needsRehash(u.password_hash)) run('UPDATE users SET password_hash = ? WHERE id = ?', [await hashPassword(password), uid])
+  markReauth(req)
+  logActivity(uid, 'auth.reauth', 'user', uid, { with: password ? 'password' : 'code' })
+  res.json({ ok: true })
+}))
+
+/** Lets the app ask for the re-confirmation before leaving the page (e.g. to Google). */
+authRouter.get('/recent', requireUser, requireRecentAuth, (_req, res) => res.json({ ok: true }))
+
+authRouter.post('/2fa/setup', requireUser, requireRecentAuth, h((req, res) => {
   const secret = newTotpSecret()
   run('UPDATE users SET totp_pending = ? WHERE id = ?', [encrypt(secret), req.user!.id])
   res.json({ secret, otpauth: otpauthUrl(secret, req.user!.email) })
 }))
 
-authRouter.post('/2fa/enable', requireUser, h((req, res) => {
+authRouter.post('/2fa/enable', requireUser, requireRecentAuth, h((req, res) => {
   if (mfaLimit.blocked(`setup|${req.user!.id}`)) throw tooMany()
   const u = one<any>('SELECT totp_pending, totp_secret FROM users WHERE id = ?', [req.user!.id])
   if (u.totp_secret) throw badRequest('Two-factor authentication is already on')
@@ -194,6 +261,9 @@ authRouter.patch('/profile', requireUser, h((req, res) => {
 authRouter.post('/password', requireUser, h(async (req, res) => {
   if (loginPerAccount.blocked(`pw|${req.user!.id}`)) throw tooMany()
   const user = one<any>('SELECT password_hash FROM users WHERE id = ?', [req.user!.id])
+  // Without a current password to check (Google-only accounts), adding one needs a recent sign-in:
+  // otherwise a borrowed session could plant a password and keep the account forever.
+  if (!user.password_hash) assertRecentAuth(req)
   if (user.password_hash && !(await verifyPassword(String(req.body?.current ?? ''), user.password_hash))) {
     loginPerAccount.hit(`pw|${req.user!.id}`)
     throw new HttpError(400, 'INVALID_CREDENTIALS', 'Current password is wrong')
@@ -227,12 +297,26 @@ const OAUTH_COOKIE = 'confluo_oauth'
 const oauthStartLimit = new RateLimiter(30, 10 * 60_000)
 
 oauthRouter.get('/google/start', h((req, res) => {
-  if (oauthStartLimit.blocked(String(req.ip))) throw tooMany()
-  oauthStartLimit.hit(String(req.ip))
+  const ip = clientKey(req.ip)
+  if (oauthStartLimit.blocked(ip)) throw tooMany()
+  oauthStartLimit.hit(ip)
   const cfg = getGoogleConfig()
   if (!cfg) throw new HttpError(400, 'GOOGLE_NOT_CONFIGURED', 'An administrator must add Google OAuth credentials in Settings first')
-  const flow = req.query.flow === 'connect' ? 'connect' : 'login'
+  let flow = req.query.flow === 'connect' ? 'connect' : 'login'
   if (flow === 'connect' && !req.user) throw new HttpError(401, 'UNAUTHENTICATED', 'Sign in required')
+  // A linked Google account also signs in to this Confluo account: linking one is a sensitive action.
+  if (flow === 'connect') {
+    try { assertRecentAuth(req) } catch { return res.redirect('/storage?error=reauth') }
+  }
+  // On a fresh server, signing in with Google creates the administrator: same rule as registering.
+  if (flow === 'login' && setupPending()) {
+    try {
+      assertSetupAllowed(req, req.query.setup)
+    } catch (e) {
+      return res.redirect(`/register?${new URLSearchParams({ error: e instanceof HttpError && e.status === 429 ? 'too_many' : 'setup_code' })}`)
+    }
+    flow = 'setup'
+  }
   const state = randomToken(24)
   run('DELETE FROM oauth_states WHERE expires_at < ?', [now()])
   run('INSERT INTO oauth_states (state_hash, user_id, flow, expires_at) VALUES (?,?,?,?)', [sha256(state), req.user?.id ?? null, flow, new Date(Date.now() + 10 * 60_000).toISOString()])
@@ -257,6 +341,9 @@ oauthRouter.get('/google/callback', h(async (req, res) => {
   if (!row || Date.parse(row.expires_at) < Date.now()) return back('/login', { error: 'oauth_state' })
   // A "connect" flow must finish in the same signed-in account that started it.
   if (row.flow === 'connect' && req.user?.id !== row.user_id) return back('/login', { error: 'oauth_state' })
+  // Only a sign-in started with the setup code (or on this device) may create the very first account.
+  if (row.flow === 'login' && setupPending()) return back('/register', { error: 'setup_code' })
+  if (row.flow === 'setup') row.flow = 'login'
   const failPath = row.flow === 'connect' ? '/storage' : '/login'
   if (req.query.error) return back(failPath, { error: String(req.query.error) })
   const cfg = getGoogleConfig()

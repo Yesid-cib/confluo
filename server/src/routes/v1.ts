@@ -19,9 +19,9 @@ v1Router.get('/storage', requireApiKey('storage:read'), (req, res) => {
 v1Router.get('/files', requireApiKey('files:read'), h((req, res) => {
   const folderId = q(req.query.folderId) || null
   if (folderId) loadFolder(req.user!, folderId)
-  const text = q(req.query.q)
+  const text = q(req.query.q)?.slice(0, 200)
   const rows = text
-    ? all<FileRow>(`SELECT * FROM files WHERE user_id = ? AND deleted_at IS NULL AND name LIKE ? ORDER BY created_at DESC LIMIT 500`, [req.user!.id, `%${text}%`])
+    ? all<FileRow>(`SELECT * FROM files WHERE user_id = ? AND deleted_at IS NULL AND name LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 500`, [req.user!.id, `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`])
     : all<FileRow>(`SELECT * FROM files WHERE user_id = ? AND deleted_at IS NULL AND folder_id IS ? ORDER BY created_at DESC LIMIT 500`, [req.user!.id, folderId])
   const folders = text ? [] : all<any>('SELECT * FROM folders WHERE user_id = ? AND parent_id IS ? AND deleted_at IS NULL ORDER BY name', [req.user!.id, folderId]).map((f) => folderView(f))
   res.json({ folders, files: rows.map((f) => fileView(f, {}, req.user!.id)) })

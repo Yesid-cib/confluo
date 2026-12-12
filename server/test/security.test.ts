@@ -96,10 +96,10 @@ describe('Seguridad', () => {
 
   it('V05 Enlaces: cambiar la contraseña invalida los desbloqueos anteriores', async () => {
     const up = await admin.upload('nota.txt', 'texto')
-    const s = await admin.req('POST', '/api/shares', { targetType: 'file', targetId: up.data.id, password: 'vieja' })
-    const { data } = await anon.req('POST', `/api/public/${s.data.token}/unlock`, { password: 'vieja' })
+    const s = await admin.req('POST', '/api/shares', { targetType: 'file', targetId: up.data.id, password: 'clave-vieja' })
+    const { data } = await anon.req('POST', `/api/public/${s.data.token}/unlock`, { password: 'clave-vieja' })
     assert.equal((await anon.req('GET', `/api/public/${s.data.token}/content`)).status, 200)
-    await admin.req('PATCH', `/api/shares/${s.data.id}`, { password: 'nueva' })
+    await admin.req('PATCH', `/api/shares/${s.data.id}`, { password: 'clave-nueva' })
     assert.equal((await anon.req('GET', `/api/public/${s.data.token}/content`)).status, 401)
   })
 

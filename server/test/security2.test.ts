@@ -206,7 +206,9 @@ describe('Seguridad · ronda 2', () => {
     const watcher = fs.watch(os.tmpdir(), (_e, name) => {
       if (name?.startsWith('confluo-backup-')) try { seen.push(fs.statSync(path.join(os.tmpdir(), name)).mode & 0o077) } catch { /* gone */ }
     })
-    const r = await admin.req('GET', '/api/admin/backup')
+    // Two steps since round 5: a recently confirmed request gets a one-time download link.
+    const ticket = await admin.req('POST', '/api/admin/backup')
+    const r = await admin.req('GET', ticket.data.url)
     watcher.close()
     assert.equal(r.status, 200)
     assert.ok(seen.every((m) => m === 0), 'copia temporal con permisos de lectura para otros')
