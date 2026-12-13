@@ -118,7 +118,7 @@ packaging/test/run.sh                 # los instala y prueba en Fedora, Ubuntu, 
 
 La construcción es reproducible: el mismo código da exactamente los mismos archivos, byte a byte. En cada versión, GitHub Actions lo reconstruye todo desde cero en sus equipos y comprueba que el `.tar.gz` coincide con la suma del `PKGBUILD` del repositorio.
 
-**Publicar una versión.** Sube la versión nueva a `main` (con su entrada en el `%changelog` de `packaging/fedora/confluo.spec`) y crea una versión en GitHub: *Releases → Draft a new release*, etiqueta `vX.Y.Z` sobre `main`, y *Publish release*. El workflow [`release.yml`](.github/workflows/release.yml) construye los paquetes, los prueba en las 8 distribuciones, pasa lintian, los adjunta a la versión con `SHA256SUMS` y una atestación de procedencia de GitHub, y completa las notas: lo que escribas al publicar se conserva arriba. Tarda unos 20 minutos. Cada cambio en `packaging/` que llega a `main` hace la misma prueba sin publicar nada.
+**Publicar una versión.** Sube la versión nueva a `main` (con su entrada en el `%changelog` de `packaging/fedora/confluo.spec`) y crea una versión en GitHub: *Releases → Draft a new release*, etiqueta `vX.Y.Z` sobre `main`, y *Publish release*. El workflow [`release.yml`](.github/workflows/release.yml) construye los paquetes, los prueba en las 8 distribuciones, pasa lintian, los adjunta a la versión con `SHA256SUMS` y una atestación de procedencia de GitHub, y completa las notas: lo que escribas al publicar se conserva arriba. Tarda unos 10 minutos. Cada cambio en `packaging/` que llega a `main` hace la misma prueba sin publicar nada.
 
 ### Docker
 
